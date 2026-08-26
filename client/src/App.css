@@ -244,6 +244,18 @@ select {
 .el-neutre {
   background: var(--neutre);
 }
+.el-meilleur {
+  background: linear-gradient(90deg, var(--terre), var(--feu), var(--eau), var(--air));
+}
+
+.element-select {
+  background: var(--bg2);
+  border: 1px solid var(--gold);
+  color: var(--txt);
+  padding: 4px 6px;
+  border-radius: 6px;
+  font-size: 12px;
+}
 
 .constraints-grid {
   display: grid;

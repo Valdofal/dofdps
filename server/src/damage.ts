@@ -1,4 +1,4 @@
-import { CHAR, DAMAGE_EFFECT_IDS, DAMAGE_EFFECT_TO_ELEMENT, STAT_TIERS, elementById } from "./constants.js";
+import { ADAPTIVE_DAMAGE_EFFECT_IDS, CHAR, DAMAGE_EFFECT_TO_ELEMENT, STAT_TIERS, elementById } from "./constants.js";
 import { computePkFromCounts, evalCriterions, parseCriterions } from "./criterions.js";
 import type { ItemSet, RawEffect, RawItem, SlotKey, SpellLevel } from "./types.js";
 
@@ -130,19 +130,41 @@ export interface DptResult {
   dpt: number;
 }
 
+/** elementId = -1 signifie "dégâts du meilleur élément" (effectId 2822/2828) : l'élément réel
+ * n'est connu qu'au moment du calcul, une fois les caractéristiques du build disponibles. */
 export function damageLinesOf(effects: RawEffect[]): { avg: number; elementId: number }[] {
   return effects
-    .filter((e) => e.characteristic < 0 && DAMAGE_EFFECT_TO_ELEMENT[e.effectId] !== undefined)
-    .map((e) => ({ avg: diceAverage(e), elementId: DAMAGE_EFFECT_TO_ELEMENT[e.effectId] }))
+    .filter(
+      (e) =>
+        e.characteristic < 0 && (DAMAGE_EFFECT_TO_ELEMENT[e.effectId] !== undefined || ADAPTIVE_DAMAGE_EFFECT_IDS.has(e.effectId)),
+    )
+    .map((e) => ({
+      avg: diceAverage(e),
+      elementId: DAMAGE_EFFECT_TO_ELEMENT[e.effectId] ?? -1,
+    }))
     .sort((a, b) => b.avg - a.avg);
 }
 
-export function computeDptForSpell(spellLevel: SpellLevel, totals: StatTotals, sheet: Sheet): DptResult | null {
+/** "Dégâts du meilleur élément" (elementId -1) dépend de TOUTES les stats du build à la fois
+ * (Force/Int/Chance/Agi), donc de tous les objets simultanément — un auto-calcul romprait
+ * l'indépendance par élément sur laquelle repose tout le pool/scoring. Choix plus simple : c'est
+ * l'utilisateur qui indique quel élément ce sort/arme doit taper (comme un sort à élément fixe
+ * une fois le choix fait). `elementOverride` est ignoré si la ligne n'est pas adaptative. */
+function resolveElement(elementId: number, elementOverride?: number): ReturnType<typeof elementById> {
+  return elementById(elementId === -1 ? (elementOverride ?? 1 /* Terre par défaut */) : elementId);
+}
+
+export function computeDptForSpell(
+  spellLevel: SpellLevel,
+  totals: StatTotals,
+  sheet: Sheet,
+  elementOverride?: number,
+): DptResult | null {
   const normalLines = damageLinesOf(spellLevel.effects);
   if (!normalLines.length) return null;
   const critLines = damageLinesOf(spellLevel.criticalEffects);
   const primary = normalLines[0];
-  const el = elementById(primary.elementId);
+  const el = resolveElement(primary.elementId, elementOverride);
   const critAvg = critLines.find((l) => l.elementId === primary.elementId)?.avg ?? primary.avg;
 
   const stat = sheet.statByChar[el.statChar] ?? 0;
@@ -169,11 +191,16 @@ export function computeDptForSpell(spellLevel: SpellLevel, totals: StatTotals, s
   };
 }
 
-export function computeDptForWeapon(weapon: RawItem, totals: StatTotals, sheet: Sheet): DptResult | null {
+export function computeDptForWeapon(
+  weapon: RawItem,
+  totals: StatTotals,
+  sheet: Sheet,
+  elementOverride?: number,
+): DptResult | null {
   const lines = damageLinesOf(weapon.effects);
   if (!lines.length || !weapon.apCost) return null;
   const primary = lines[0];
-  const el = elementById(primary.elementId);
+  const el = resolveElement(primary.elementId, elementOverride);
 
   const stat = sheet.statByChar[el.statChar] ?? 0;
   const pui = totals[CHAR.PUISSANCE] ?? 0;

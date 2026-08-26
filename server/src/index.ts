@@ -1,7 +1,8 @@
 import "./proxy.js";
 import cors from "cors";
 import express from "express";
-import { DAMAGE_EFFECT_IDS, DAMAGE_EFFECT_TO_ELEMENT, elementById } from "./constants.js";
+import { elementById } from "./constants.js";
+import { damageLinesOf } from "./damage.js";
 import { buildDofusBookUrl } from "./dofusbook.js";
 import { getBreeds, getSpellAtLevel, searchWeapons } from "./dofusdb.js";
 import { optimize } from "./optimizer.js";
@@ -36,17 +37,17 @@ app.get("/api/classes/:id/spells", async (req, res) => {
     const spells = await Promise.all(breed.spellIds.map((id) => getSpellAtLevel(id, level)));
     const damageSpells = spells
       .filter((s): s is NonNullable<typeof s> => !!s)
-      .filter((s) => s.effects.some((e) => e.characteristic < 0 && DAMAGE_EFFECT_IDS.includes(e.effectId)))
-      .map((s) => {
-        const line = s.effects.find((e) => e.characteristic < 0 && DAMAGE_EFFECT_IDS.includes(e.effectId))!;
-        return {
-          spellId: s.spellId,
-          name: s.spellName,
-          apCost: s.apCost,
-          elementKey: elementById(DAMAGE_EFFECT_TO_ELEMENT[line.effectId] ?? 0).key,
-          range: s.range,
-        };
-      });
+      .map((s) => ({ s, line: damageLinesOf(s.effects)[0] }))
+      .filter((x): x is { s: NonNullable<(typeof spells)[number]>; line: NonNullable<typeof x.line> } => !!x.line)
+      .map(({ s, line }) => ({
+        spellId: s.spellId,
+        name: s.spellName,
+        apCost: s.apCost,
+        // "meilleur" = dégâts du meilleur élément (Force/Int/Chance/Agi) : le front doit demander
+        // à l'utilisateur quel élément utiliser pour le calcul, impossible à déduire seul.
+        elementKey: line.elementId === -1 ? "meilleur" : elementById(line.elementId).key,
+        range: s.range,
+      }));
     // dédoublonne par spellId (un sort peut apparaître via plusieurs grades déjà résolus identiques)
     const uniq = new Map(damageSpells.map((s) => [s.spellId, s]));
     res.json([...uniq.values()].sort((a, b) => a.name.localeCompare(b.name)));
@@ -62,7 +63,18 @@ app.get("/api/weapons", async (req, res) => {
     const level = Number(req.query.level ?? 200);
     if (q.trim().length < 2) return res.json([]);
     const weapons = await searchWeapons(q, level);
-    res.json(weapons.map((w) => ({ id: w.id, name: w.name, level: w.level, img: w.img })));
+    res.json(
+      weapons.map((w) => {
+        const line = damageLinesOf(w.effects)[0];
+        return {
+          id: w.id,
+          name: w.name,
+          level: w.level,
+          img: w.img,
+          elementKey: !line ? null : line.elementId === -1 ? "meilleur" : elementById(line.elementId).key,
+        };
+      }),
+    );
   } catch (err) {
     console.error(err);
     res.status(502).json({ error: "DofusDB indisponible" });

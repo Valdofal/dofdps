@@ -98,6 +98,9 @@ export interface DamageTarget {
   type: "spell" | "weapon";
   spellId?: number; // requis si type === "spell"
   weaponId?: number; // requis si type === "weapon" : arme précise, verrouillée dans le stuff
+  /** Uniquement pour un sort/arme "meilleur élément" (adaptatif) : quel élément l'utilisateur
+   * a choisi pour ce calcul. Ignoré pour un sort à élément fixe. */
+  element?: "terre" | "feu" | "eau" | "air";
 }
 
 export interface Constraints {

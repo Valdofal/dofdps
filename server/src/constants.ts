@@ -87,6 +87,13 @@ export const DAMAGE_EFFECT_TO_ELEMENT: Record<number, ElementId> = {
 };
 export const DAMAGE_EFFECT_IDS = Object.keys(DAMAGE_EFFECT_TO_ELEMENT).map(Number);
 
+// "Dégâts/vol du meilleur élément" (confirmé via /effects : descriptions 2822 et 2828) — le coup
+// utilise la plus haute caractéristique parmi Force/Intelligence/Chance/Agilité, quel que soit
+// l'élément normalement assigné. ~130 lignes de sorts concernées sur l'API, donc pas anecdotique.
+// Dépend de tout le build à la fois (toutes les stats, donc tous les objets) : pas d'auto-calcul,
+// c'est l'utilisateur qui choisit l'élément à la sélection du sort/arme (DamageTarget.element).
+export const ADAPTIVE_DAMAGE_EFFECT_IDS = new Set([2822, 2828]);
+
 // item-super-types Ankama -> notre découpage interne d'emplacements
 export const SUPERTYPE = {
   AMULETTE: 1,

@@ -3,11 +3,13 @@ export interface ClassSummary {
   name: string;
 }
 
+export type ElementKey = "neutre" | "terre" | "feu" | "eau" | "air" | "meilleur";
+
 export interface SpellSummary {
   spellId: number;
   name: string;
   apCost: number;
-  elementKey: "neutre" | "terre" | "feu" | "eau" | "air";
+  elementKey: ElementKey;
   range: number;
 }
 
@@ -16,12 +18,15 @@ export interface WeaponSummary {
   name: string;
   level: number;
   img?: string;
+  elementKey: ElementKey | null;
 }
 
 export interface DamageTarget {
   type: "spell" | "weapon";
   spellId?: number;
   weaponId?: number;
+  /** Requis si la cible est "meilleur élément" : quel élément utiliser pour le calcul. */
+  element?: "terre" | "feu" | "eau" | "air";
 }
 
 export interface Constraints {

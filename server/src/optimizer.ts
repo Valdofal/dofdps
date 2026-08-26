@@ -1,4 +1,4 @@
-import { CHAR, PRYSMARADITE_TYPE_ID, SUPERTYPE, elementById } from "./constants.js";
+import { CHAR, ELEMENTS, PRYSMARADITE_TYPE_ID, SUPERTYPE, elementById } from "./constants.js";
 import { aggregateBuild, computeDptForSpell, computeDptForWeapon, computeSheet, damageLinesOf, itemCriterionsSatisfied } from "./damage.js";
 import type { Sheet } from "./damage.js";
 import { getItemById, getItemSet, getItemTypeMap, getItemsUpToLevel, getSpellAtLevel } from "./dofusdb.js";
@@ -16,6 +16,11 @@ const CONSTRAINT_K_PA = 8000;
 const CONSTRAINT_K_PM = 8000;
 const CONSTRAINT_K_CRIT = 300;
 
+/** -1 (dégâts du meilleur élément) résolu via le choix explicite de l'utilisateur — jamais deviné. */
+function elementOverrideId(target: DamageTarget): number | undefined {
+  return target.element ? ELEMENTS.find((e) => e.key === target.element)?.id : undefined;
+}
+
 function buildElementWeights(build: Build, targets: ResolvedTarget[]): Record<number, number> {
   const w: Record<number, number> = {};
   for (const t of targets) {
@@ -26,6 +31,7 @@ function buildElementWeights(build: Build, targets: ResolvedTarget[]): Record<nu
       elId = damageLinesOf(build.arme.effects)[0]?.elementId ?? null;
     }
     if (elId === null) continue;
+    if (elId === -1) elId = elementOverrideId(t) ?? 1;
     const statChar = elementById(elId).statChar;
     w[statChar] = (w[statChar] ?? 0) + 1;
   }
@@ -76,9 +82,9 @@ function scoreBuild(
   for (const t of targets) {
     const res =
       t.type === "spell" && t.spellLevel
-        ? computeDptForSpell(t.spellLevel, agg.totals, sheet)
+        ? computeDptForSpell(t.spellLevel, agg.totals, sheet, elementOverrideId(t))
         : t.type === "weapon" && build.arme
-          ? computeDptForWeapon(build.arme, agg.totals, sheet)
+          ? computeDptForWeapon(build.arme, agg.totals, sheet, elementOverrideId(t))
           : null;
     if (res) {
       dptByTarget.push({
@@ -140,28 +146,79 @@ function prescore(item: RawItem, elementWeights: Record<number, number>): number
   return s;
 }
 
-const POOL_SIZE = 55;
+const POOL_SIZE = 90;
 
 function topN(items: RawItem[], elementWeights: Record<number, number>, n: number): RawItem[] {
   return [...items].sort((a, b) => prescore(b, elementWeights) - prescore(a, elementWeights)).slice(0, n);
 }
 
+/** `topN`, puis réintègre tous les autres membres d'une panoplie dès que l'un d'eux est dans le
+ * top-N : `prescore` juge un objet seul, donc il sous-évalue systématiquement ce qui ne brille
+ * qu'en combinaison (bonus de panoplie) — et l'élaguer sur ce seul critère l'exclurait à tort. */
+async function topNWithSets(all: RawItem[], elementWeights: Record<number, number>, n: number): Promise<RawItem[]> {
+  const top = topN(all, elementWeights, n);
+  const topIds = new Set(top.map((it) => it.id));
+  const setIds = new Set(top.filter((it) => it.itemSetId >= 0).map((it) => it.itemSetId));
+  const extra: RawItem[] = [];
+  for (const setId of setIds) {
+    const set = await getItemSet(setId);
+    if (!set) continue;
+    for (const id of set.itemIds) {
+      if (topIds.has(id)) continue;
+      const item = all.find((it) => it.id === id);
+      if (item) {
+        extra.push(item);
+        topIds.add(id);
+      }
+    }
+  }
+  return [...top, ...extra];
+}
+
+/** Beaucoup d'objets (familiers, dofus, variantes cosmétiques) partagent des effets identiques
+ * au bonus de panoplie près : inutile de tous les tester, ils sont interchangeables pour le
+ * score. Un seul représentant par signature (le moins exigeant en niveau, jamais pire). */
+function dedupeItems(items: RawItem[]): RawItem[] {
+  const bySignature = new Map<string, RawItem>();
+  for (const item of items) {
+    const effectsSig = [...item.effects]
+      .sort((a, b) => a.characteristic - b.characteristic || a.effectId - b.effectId || a.elementId - b.elementId)
+      .map((e) => `${e.characteristic}:${e.effectId}:${e.elementId}:${e.from}:${e.to}`)
+      .join(",");
+    const sig = `${item.itemSetId}|${item.apCost}|${item.range}|${item.twoHanded}|${effectsSig}`;
+    const existing = bySignature.get(sig);
+    if (!existing || item.level < existing.level) bySignature.set(sig, item);
+  }
+  return [...bySignature.values()];
+}
+
+/** Plancher de niveau relatif : au-delà de 100 niveaux sous le niveau demandé, un objet a
+ * quasi toujours un équivalent strictement meilleur plus haut — l'exclure fait gagner un temps
+ * de recherche significatif sans coût réel de qualité. Sans effet en dessous du niveau 100. */
+function withLevelFloor(items: RawItem[], level: number): RawItem[] {
+  const floor = Math.max(1, level - 100);
+  return items.filter((it) => it.level >= floor);
+}
+
 async function buildPools(level: number, elementWeights: Record<number, number>): Promise<Pools> {
-  const [items, typeMap] = await Promise.all([getItemsUpToLevel(level), getItemTypeMap()]);
+  const [rawItems, typeMap] = await Promise.all([getItemsUpToLevel(level), getItemTypeMap()]);
+  const items = dedupeItems(withLevelFloor(rawItems, level));
   const bySuper = (st: number) => items.filter((it) => typeMap.get(it.typeId) === st);
 
-  return {
-    amulette: topN(bySuper(SUPERTYPE.AMULETTE), elementWeights, POOL_SIZE),
-    arme: topN(bySuper(SUPERTYPE.ARME), elementWeights, POOL_SIZE),
-    bouclier: topN(bySuper(SUPERTYPE.BOUCLIER), elementWeights, POOL_SIZE),
-    ceinture: topN(bySuper(SUPERTYPE.CEINTURE), elementWeights, POOL_SIZE),
-    bottes: topN(bySuper(SUPERTYPE.BOTTES), elementWeights, POOL_SIZE),
-    chapeau: topN(bySuper(SUPERTYPE.CHAPEAU), elementWeights, POOL_SIZE),
-    cape: topN(bySuper(SUPERTYPE.CAPE), elementWeights, POOL_SIZE),
-    anneau: topN(bySuper(SUPERTYPE.ANNEAU), elementWeights, POOL_SIZE),
-    familier: topN(bySuper(SUPERTYPE.FAMILIER), elementWeights, POOL_SIZE),
-    dofus: topN(bySuper(SUPERTYPE.DOFUS_TROPHEE), elementWeights, POOL_SIZE * 2),
-  };
+  const [amulette, arme, bouclier, ceinture, bottes, chapeau, cape, anneau, familier, dofus] = await Promise.all([
+    topNWithSets(bySuper(SUPERTYPE.AMULETTE), elementWeights, POOL_SIZE),
+    topNWithSets(bySuper(SUPERTYPE.ARME), elementWeights, POOL_SIZE),
+    topNWithSets(bySuper(SUPERTYPE.BOUCLIER), elementWeights, POOL_SIZE),
+    topNWithSets(bySuper(SUPERTYPE.CEINTURE), elementWeights, POOL_SIZE),
+    topNWithSets(bySuper(SUPERTYPE.BOTTES), elementWeights, POOL_SIZE),
+    topNWithSets(bySuper(SUPERTYPE.CHAPEAU), elementWeights, POOL_SIZE),
+    topNWithSets(bySuper(SUPERTYPE.CAPE), elementWeights, POOL_SIZE),
+    topNWithSets(bySuper(SUPERTYPE.ANNEAU), elementWeights, POOL_SIZE),
+    topNWithSets(bySuper(SUPERTYPE.FAMILIER), elementWeights, POOL_SIZE),
+    topNWithSets(bySuper(SUPERTYPE.DOFUS_TROPHEE), elementWeights, POOL_SIZE * 2),
+  ]);
+
+  return { amulette, arme, bouclier, ceinture, bottes, chapeau, cape, anneau, familier, dofus };
 }
 
 function candidatesForSlot(slot: SlotKey, pools: Pools, build: Build): (RawItem | null)[] {

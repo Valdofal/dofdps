@@ -56,7 +56,11 @@ const ELEMENT_LABELS: Record<string, string> = {
   feu: "Feu",
   eau: "Eau",
   air: "Air",
+  meilleur: "Meilleur élément",
 };
+
+type FixedElement = "terre" | "feu" | "eau" | "air";
+const PICKABLE_ELEMENTS: FixedElement[] = ["terre", "feu", "eau", "air"];
 
 export default function App() {
   const [classes, setClasses] = useState<ClassSummary[]>([]);
@@ -66,11 +70,14 @@ export default function App() {
   const [spells, setSpells] = useState<SpellSummary[]>([]);
   const [spellsLoading, setSpellsLoading] = useState(false);
   const [selectedSpells, setSelectedSpells] = useState<Set<number>>(new Set());
+  // Choix d'élément pour les sorts "meilleur élément" sélectionnés (requis pour calculer).
+  const [spellElementChoice, setSpellElementChoice] = useState<Record<number, FixedElement>>({});
 
   const [weaponQuery, setWeaponQuery] = useState("");
   const [weaponResults, setWeaponResults] = useState<WeaponSummary[]>([]);
   const [weaponSearching, setWeaponSearching] = useState(false);
   const [selectedWeapon, setSelectedWeapon] = useState<WeaponSummary | null>(null);
+  const [weaponElementChoice, setWeaponElementChoice] = useState<FixedElement>("terre");
 
   const [minPA, setMinPA] = useState<string>("");
   const [minPM, setMinPM] = useState<string>("");
@@ -134,8 +141,20 @@ export default function App() {
     setResult(null);
     try {
       const targets: DamageTarget[] = [
-        ...[...selectedSpells].map((spellId) => ({ type: "spell" as const, spellId })),
-        ...(selectedWeapon ? [{ type: "weapon" as const, weaponId: selectedWeapon.id }] : []),
+        ...[...selectedSpells].map((spellId) => ({
+          type: "spell" as const,
+          spellId,
+          element: spellElementChoice[spellId],
+        })),
+        ...(selectedWeapon
+          ? [
+              {
+                type: "weapon" as const,
+                weaponId: selectedWeapon.id,
+                element: selectedWeapon.elementKey === "meilleur" ? weaponElementChoice : undefined,
+              },
+            ]
+          : []),
       ];
       const res = await postOptimize({
         classId,
@@ -222,6 +241,20 @@ export default function App() {
             {selectedWeapon ? (
               <div className="selected-weapon">
                 <span className="target-name">⚔ {selectedWeapon.name} <small>(niv. {selectedWeapon.level})</small></span>
+                {selectedWeapon.elementKey === "meilleur" && (
+                  <select
+                    className="element-select"
+                    value={weaponElementChoice}
+                    onChange={(e) => setWeaponElementChoice(e.target.value as FixedElement)}
+                    title="Cette arme tape sur le meilleur élément : choisis lequel utiliser pour le calcul"
+                  >
+                    {PICKABLE_ELEMENTS.map((el) => (
+                      <option key={el} value={el}>
+                        {ELEMENT_LABELS[el]}
+                      </option>
+                    ))}
+                  </select>
+                )}
                 <button
                   type="button"
                   className="chip-remove"
@@ -252,10 +285,12 @@ export default function App() {
                         key={w.id}
                         onClick={() => {
                           setSelectedWeapon(w);
+                          setWeaponElementChoice("terre");
                           setWeaponQuery("");
                           setWeaponResults([]);
                         }}
                       >
+                        {w.elementKey && <span className={`elchip el-${w.elementKey}`}>{ELEMENT_LABELS[w.elementKey]}</span>}{" "}
                         {w.name} <small>(niv. {w.level})</small>
                       </button>
                     ))}
@@ -283,8 +318,10 @@ export default function App() {
                       onChange={(e) =>
                         setSelectedSpells((prev) => {
                           const next = new Set(prev);
-                          if (e.target.checked) next.add(s.spellId);
-                          else next.delete(s.spellId);
+                          if (e.target.checked) {
+                            next.add(s.spellId);
+                            if (s.elementKey === "meilleur") setSpellElementChoice((p) => ({ ...p, [s.spellId]: "terre" }));
+                          } else next.delete(s.spellId);
                           return next;
                         })
                       }
@@ -293,6 +330,22 @@ export default function App() {
                     <span className="target-name">
                       {s.name} <small>({s.apCost} PA, portée {s.range})</small>
                     </span>
+                    {checked && s.elementKey === "meilleur" && (
+                      <select
+                        className="element-select"
+                        value={spellElementChoice[s.spellId] ?? "terre"}
+                        onChange={(e) =>
+                          setSpellElementChoice((prev) => ({ ...prev, [s.spellId]: e.target.value as FixedElement }))
+                        }
+                        title="Ce sort tape sur le meilleur élément : choisis lequel utiliser pour le calcul"
+                      >
+                        {PICKABLE_ELEMENTS.map((el) => (
+                          <option key={el} value={el}>
+                            {ELEMENT_LABELS[el]}
+                          </option>
+                        ))}
+                      </select>
+                    )}
                   </label>
                 );
               })}
