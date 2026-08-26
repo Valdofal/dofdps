@@ -92,7 +92,6 @@ export interface OptimizeResponse {
   dptByTarget: DptEntry[];
   activeSets: { id: number; name: string; count: number }[];
   violations: string[];
-  dofusbookUrl: string;
 }
 
 // En local, VITE_API_BASE est vide : /api/* passe par le proxy Vite (vite.config.ts) vers :4000.

@@ -3,7 +3,6 @@ import cors from "cors";
 import express from "express";
 import { elementById } from "./constants.js";
 import { buildStatsRecap, damageLinesOf } from "./damage.js";
-import { buildDofusBookUrl } from "./dofusbook.js";
 import { getBreeds, getSpellAtLevel, searchWeapons } from "./dofusdb.js";
 import { optimize } from "./optimizer.js";
 import type { OptimizeRequest } from "./types.js";
@@ -104,7 +103,6 @@ app.post("/api/optimize", async (req, res) => {
       dptByTarget: result.detail.dptByTarget,
       activeSets: result.detail.activeSets,
       violations: result.detail.violations,
-      dofusbookUrl: buildDofusBookUrl(result.build, body.level),
     });
   } catch (err) {
     console.error(err);

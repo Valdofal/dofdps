@@ -485,12 +485,10 @@ export default function App() {
                 })}
               </div>
 
-              <a className="export-btn" href={result.dofusbookUrl} target="_blank" rel="noreferrer">
-                Ouvrir dans DofusBook ↗
-              </a>
               <p className="hint small">
-                Lien généré automatiquement (format reverse-engineered) : si l'ouverture échoue ou place mal un
-                Dofus/Trophée/Prysmaradite, ajuste manuellement dans DofusBook.
+                Pas d'export automatique vers DofusBook (leur lien de partage pointe vers un stuff enregistré
+                côté serveur, pas vers des données qu'on peut leur passer directement) : recrée le stuff à la
+                main dans DofusBook à partir de la liste ci-dessus.
               </p>
             </>
           )}
