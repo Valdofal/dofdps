@@ -101,6 +101,10 @@ export const SUPERTYPE = {
   DOFUS_TROPHEE: 13,
 } as const;
 
+// typeId (pas superTypeId) : un stuff ne peut porter qu'UNE seule Prysmaradite, contrairement
+// aux Dofus/Trophées qui partagent les mêmes 6 emplacements sans cette limite.
+export const PRYSMARADITE_TYPE_ID = 217;
+
 // Paliers de coût des points de caractéristiques investis en montant de niveau.
 // Identiques pour les 19 classes (vérifié via /breeds : statsPointsForX).
 export const STAT_TIERS: [threshold: number, cost: number][] = [

@@ -1,4 +1,4 @@
-import { CHAR, SUPERTYPE, elementById } from "./constants.js";
+import { CHAR, PRYSMARADITE_TYPE_ID, SUPERTYPE, elementById } from "./constants.js";
 import { aggregateBuild, computeDptForSpell, computeDptForWeapon, computeSheet, damageLinesOf, itemCriterionsSatisfied } from "./damage.js";
 import type { Sheet } from "./damage.js";
 import { getItemById, getItemSet, getItemTypeMap, getItemsUpToLevel, getSpellAtLevel } from "./dofusdb.js";
@@ -61,6 +61,15 @@ function scoreBuild(
   for (const item of agg.itemsUsed) {
     if (!itemCriterionsSatisfied(item, sheet, agg.totals, agg.pk)) violations.push(item.name);
   }
+
+  // Règles structurelles du jeu, vérifiées ici (et pas seulement au niveau des pools de
+  // candidats) pour que la passe 2-opt — qui change 2 emplacements à la fois — ne puisse pas
+  // produire un build illégal en contournant les exclusions habituelles.
+  const idCounts = new Map<number, number>();
+  for (const item of agg.itemsUsed) idCounts.set(item.id, (idCounts.get(item.id) ?? 0) + 1);
+  for (const [, count] of idCounts) if (count > 1) violations.push("objet en double");
+  const prysmaraditeCount = agg.itemsUsed.filter((it) => it.typeId === PRYSMARADITE_TYPE_ID).length;
+  if (prysmaraditeCount > 1) violations.push("plusieurs Prysmaradites");
 
   const dptByTarget: ScoreDetail["dptByTarget"] = [];
   let scoreTotal = 0;
@@ -163,15 +172,22 @@ function candidatesForSlot(slot: SlotKey, pools: Pools, build: Build): (RawItem 
   if (slot === "bottes") return pools.bottes;
   if (slot === "chapeau") return pools.chapeau;
   if (slot === "cape") return pools.cape;
-  if (slot === "anneau1" || slot === "anneau2") return pools.anneau;
+  if (slot === "anneau1" || slot === "anneau2") {
+    const otherSlot = slot === "anneau1" ? "anneau2" : "anneau1";
+    const otherId = build[otherSlot]?.id;
+    return pools.anneau.filter((it) => it.id !== otherId);
+  }
   if (slot === "familier") return [null, ...pools.familier];
   if (DOFUS_SLOTS.includes(slot)) {
-    const usedIds = new Set(
-      DOFUS_SLOTS.filter((s) => s !== slot)
-        .map((s) => build[s]?.id)
-        .filter((x): x is number => x !== undefined),
-    );
-    return [null, ...pools.dofus.filter((it) => !usedIds.has(it.id))];
+    const others = DOFUS_SLOTS.filter((s) => s !== slot);
+    const usedIds = new Set(others.map((s) => build[s]?.id).filter((x): x is number => x !== undefined));
+    const otherHasPrysmaradite = others.some((s) => build[s]?.typeId === PRYSMARADITE_TYPE_ID);
+    return [
+      null,
+      ...pools.dofus.filter(
+        (it) => !usedIds.has(it.id) && !(otherHasPrysmaradite && it.typeId === PRYSMARADITE_TYPE_ID),
+      ),
+    ];
   }
   return [null];
 }
