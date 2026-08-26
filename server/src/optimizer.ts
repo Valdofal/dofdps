@@ -205,6 +205,11 @@ async function buildPools(level: number, elementWeights: Record<number, number>)
   const items = dedupeItems(withLevelFloor(rawItems, level));
   const bySuper = (st: number) => items.filter((it) => typeMap.get(it.typeId) === st);
 
+  // Le `level` d'un familier reflète son élevage, pas sa puissance (tous plafonnent très bas,
+  // souvent ≤20) : le plancher de niveau générique les exclurait tous à tort. Pool séparé, sans
+  // ce filtre — juste dédoublonné.
+  const familierPoolSource = dedupeItems(rawItems).filter((it) => typeMap.get(it.typeId) === SUPERTYPE.FAMILIER);
+
   const [amulette, arme, bouclier, ceinture, bottes, chapeau, cape, anneau, familier, dofus] = await Promise.all([
     topNWithSets(bySuper(SUPERTYPE.AMULETTE), elementWeights, POOL_SIZE),
     topNWithSets(bySuper(SUPERTYPE.ARME), elementWeights, POOL_SIZE),
@@ -214,7 +219,7 @@ async function buildPools(level: number, elementWeights: Record<number, number>)
     topNWithSets(bySuper(SUPERTYPE.CHAPEAU), elementWeights, POOL_SIZE),
     topNWithSets(bySuper(SUPERTYPE.CAPE), elementWeights, POOL_SIZE),
     topNWithSets(bySuper(SUPERTYPE.ANNEAU), elementWeights, POOL_SIZE),
-    topNWithSets(bySuper(SUPERTYPE.FAMILIER), elementWeights, POOL_SIZE),
+    topNWithSets(familierPoolSource, elementWeights, POOL_SIZE),
     topNWithSets(bySuper(SUPERTYPE.DOFUS_TROPHEE), elementWeights, POOL_SIZE * 2),
   ]);
 
