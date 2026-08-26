@@ -68,14 +68,22 @@ export function elementById(id: number): ElementDef {
   return e;
 }
 
-// effectId des lignes de DÉGÂTS PURS (sorts en `effects[]`, armes en `effects[]` avec characteristic=-1)
-// Ordre Ankama : Eau/Terre/Air/Feu/Neutre
+// effectId des lignes de DÉGÂTS (sorts en `effects[]`, armes en `effects[]` avec characteristic=-1).
+// Deux familles, même ordre Ankama Eau/Terre/Air/Feu/Neutre dans les deux cas :
+//  - 96-100 : dégâts purs
+//  - 91-95  : "vol" (dégâts + soin au lanceur, ex. Extorsion du Sram, Cri du Corbac de l'Osamodas)
+//    — reste un vrai sort de dégâts pour l'optimiseur, seul le soin annexe n'est pas modélisé.
 export const DAMAGE_EFFECT_TO_ELEMENT: Record<number, ElementId> = {
   96: 3, // eau
   97: 1, // terre
   98: 4, // air
   99: 2, // feu
   100: 0, // neutre
+  91: 3, // vol eau
+  92: 1, // vol terre
+  93: 4, // vol air
+  94: 2, // vol feu
+  95: 0, // vol neutre
 };
 export const DAMAGE_EFFECT_IDS = Object.keys(DAMAGE_EFFECT_TO_ELEMENT).map(Number);
 
