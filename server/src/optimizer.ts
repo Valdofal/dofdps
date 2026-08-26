@@ -146,7 +146,7 @@ function prescore(item: RawItem, elementWeights: Record<number, number>): number
   return s;
 }
 
-const POOL_SIZE = 90;
+const POOL_SIZE = 500;
 
 function topN(items: RawItem[], elementWeights: Record<number, number>, n: number): RawItem[] {
   return [...items].sort((a, b) => prescore(b, elementWeights) - prescore(a, elementWeights)).slice(0, n);
@@ -265,14 +265,18 @@ async function preloadItemSets(pools: Pools): Promise<Map<number, ItemSet>> {
   return map;
 }
 
-function seedAssign(pools: Pools, elementWeights: Record<number, number>): Build {
+function seedAssign(
+  pools: Pools,
+  elementWeights: Record<number, number>,
+  score: (item: RawItem) => number = (it) => prescore(it, elementWeights),
+): Build {
   const build: Build = {};
   for (const slot of ALL_SLOTS) {
     const cands = candidatesForSlot(slot, pools, build);
     let best: RawItem | null = null;
     let bestScore = slot === "bouclier" || slot === "familier" || DOFUS_SLOTS.includes(slot) ? -1 : -Infinity;
     for (const c of cands) {
-      const s = c ? prescore(c, elementWeights) : 0;
+      const s = c ? score(c) : 0;
       if (s > bestScore) {
         bestScore = s;
         best = c;
@@ -281,6 +285,47 @@ function seedAssign(pools: Pools, elementWeights: Record<number, number>): Build
     if (best) build[slot] = best;
   }
   return build;
+}
+
+// PRNG déterministe (mulberry32) : mêmes réglages ⇒ mêmes redémarrages ⇒ même résultat final,
+// pas de dispersion d'un clic sur "Générer" à l'autre pour une requête identique.
+function makeRng(seedStr: string): () => number {
+  let h = 1779033703 ^ seedStr.length;
+  for (let i = 0; i < seedStr.length; i++) {
+    h = Math.imul(h ^ seedStr.charCodeAt(i), 3432918353);
+    h = (h << 13) | (h >>> 19);
+  }
+  let a = h >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const RESTART_SEEDS = 40;
+
+/** Redémarrages "à poids déformés" (repris de stuffopti) : converger sous un score aléatoirement
+ * bruité explore des bassins que la seule recherche locale — qui ne bouge qu'un emplacement à la
+ * fois — ne peut pas atteindre depuis le point de départ glouton. On juge toujours le résultat
+ * sous le VRAI score ensuite (scoreBuild), le bruit ne sert qu'à diversifier le point de départ. */
+function jitteredSeeds(pools: Pools, elementWeights: Record<number, number>, rng: () => number, n: number): Build[] {
+  const seeds: Build[] = [];
+  for (let i = 0; i < n; i++) {
+    const noise = new Map<number, number>();
+    const jitteredScore = (item: RawItem): number => {
+      let f = noise.get(item.id);
+      if (f === undefined) {
+        f = 0.4 + rng() * 1.4; // ×[0.4, 1.8]
+        noise.set(item.id, f);
+      }
+      return prescore(item, elementWeights) * f;
+    };
+    seeds.push(seedAssign(pools, elementWeights, jitteredScore));
+  }
+  return seeds;
 }
 
 function localSearch(
@@ -361,7 +406,10 @@ export async function optimize(
   const itemSets = await preloadItemSets(pools);
 
   // multi-départs : greedy + (si l'arme n'est pas verrouillée) jusqu'à 5 meilleures armes forcées
-  const seeds: Build[] = [seedAssign(pools, initialWeights)];
+  // + redémarrages bruités (RESTART_SEEDS), pour couvrir bien plus de combinaisons que le seul
+  // point de départ glouton — déterministe : mêmes réglages ⇒ même seed RNG ⇒ même résultat.
+  const rng = makeRng(JSON.stringify({ classId, level, targets, constraints, objective }));
+  const seeds: Build[] = [seedAssign(pools, initialWeights), ...jitteredSeeds(pools, initialWeights, rng, RESTART_SEEDS)];
   if (!lockedWeapon) {
     const topWeapons = topN(pools.arme, initialWeights, 5);
     for (const w of topWeapons) {
