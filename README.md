@@ -13,6 +13,8 @@ cd server && npm install && npm run dev   # API sur :4000, cache SQLite dans ser
 cd client && npm install && npm run dev   # UI sur :5173 (proxy /api -> :4000)
 ```
 
+Déploiement en prod (front Vercel + API EC2) : voir [DEPLOY.md](./DEPLOY.md).
+
 Le premier appel pour un niveau donné va chercher les objets sur DofusDB (quelques secondes) ;
 les appels suivants tapent uniquement dans le cache SQLite local (`server/data/cache.sqlite`).
 

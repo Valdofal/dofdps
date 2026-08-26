@@ -8,7 +8,10 @@ import { optimize } from "./optimizer.js";
 import type { OptimizeRequest } from "./types.js";
 
 const app = express();
-app.use(cors());
+// CLIENT_ORIGIN restreint le CORS au domaine du front en prod (ex: https://dofdps.vercel.app).
+// Non défini => tout accepté (pratique en dev local).
+const clientOrigin = process.env.CLIENT_ORIGIN;
+app.use(cors(clientOrigin ? { origin: clientOrigin.split(",").map((o) => o.trim()) } : undefined));
 app.use(express.json());
 
 app.get("/api/health", (_req, res) => res.json({ ok: true }));

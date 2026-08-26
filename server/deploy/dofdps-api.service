@@ -1,0 +1,17 @@
+[Unit]
+Description=DofDPS API (optimiseur de stuff Dofus)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/dofdps/server
+EnvironmentFile=/etc/dofdps.env
+ExecStart=/usr/bin/node dist/index.js
+Restart=on-failure
+RestartSec=3
+User=www-data
+# Le cache SQLite vit dans /opt/dofdps/server/data — s'assurer que www-data peut y écrire
+# (fait automatiquement au premier démarrage si le dossier n'existe pas encore).
+
+[Install]
+WantedBy=multi-user.target

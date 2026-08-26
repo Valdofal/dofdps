@@ -67,6 +67,11 @@ export interface OptimizeResponse {
   dofusbookUrl: string;
 }
 
+// En local, VITE_API_BASE est vide : /api/* passe par le proxy Vite (vite.config.ts) vers :4000.
+// En prod (front et back déployés séparément, ex. Vercel + EC2), VITE_API_BASE pointe vers
+// l'URL publique de l'API (ex. https://api.mondomaine.com) — à définir au build du front.
+const API_BASE = import.meta.env.VITE_API_BASE ?? "";
+
 async function json<T>(res: Response): Promise<T> {
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
@@ -76,15 +81,15 @@ async function json<T>(res: Response): Promise<T> {
 }
 
 export function getClasses(): Promise<ClassSummary[]> {
-  return fetch("/api/classes").then((r) => json(r));
+  return fetch(`${API_BASE}/api/classes`).then((r) => json(r));
 }
 
 export function getSpells(classId: number, level: number): Promise<SpellSummary[]> {
-  return fetch(`/api/classes/${classId}/spells?level=${level}`).then((r) => json(r));
+  return fetch(`${API_BASE}/api/classes/${classId}/spells?level=${level}`).then((r) => json(r));
 }
 
 export function postOptimize(body: OptimizeRequest): Promise<OptimizeResponse> {
-  return fetch("/api/optimize", {
+  return fetch(`${API_BASE}/api/optimize`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
