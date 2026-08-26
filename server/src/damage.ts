@@ -220,7 +220,12 @@ function sumDamageLines(
   let critHit = 0;
   for (const line of normalLines) {
     const el = resolveElement(line.elementId, elementOverride);
-    const stat = sheet.statByChar[el.statChar] ?? 0;
+    // sheet.statByChar ne contient une entrée QUE pour l'élément "actif" (celui de la ligne
+    // principale, voir buildElementWeights) — les points investis n'y sont répartis que pour lui.
+    // Mais la stat brute des objets (totals), elle, s'applique quel que soit l'élément joué : sans
+    // ce repli, une ligne secondaire dans un autre élément (ex : Arc de Culbutœuf, vol eau/air en
+    // plus de la ligne neutre) ignorait complètement la Chance/Agilité des objets équipés.
+    const stat = sheet.statByChar[el.statChar] ?? totals[el.statChar] ?? 0;
     const flat = (totals[CHAR.DOMMAGES] ?? 0) + (totals[el.dmgChar] ?? 0);
     const mult = 1 + (stat + pui) / 100;
     const critAvg = critLines.find((l) => l.elementId === line.elementId)?.avg ?? line.avg;
