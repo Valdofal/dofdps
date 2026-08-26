@@ -114,19 +114,6 @@ select {
   width: 100%;
 }
 
-.objective-toggle {
-  display: flex;
-  gap: 14px;
-  font-size: 13px;
-}
-
-.objective-toggle label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  cursor: pointer;
-}
-
 .target-row {
   display: flex;
   align-items: center;

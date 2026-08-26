@@ -40,7 +40,6 @@ export interface OptimizeRequest {
   level: number;
   targets: DamageTarget[];
   constraints?: Constraints;
-  objective?: "hit" | "turn";
 }
 
 export interface ItemSlot {
@@ -65,8 +64,6 @@ export interface DptEntry {
   elementKey: string;
   apCost: number;
   hitDamage: number;
-  dpt: number;
-  castsPerTurn: number;
 }
 
 export interface OptimizeResponse {

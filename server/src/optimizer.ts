@@ -39,14 +39,10 @@ function buildElementWeights(build: Build, targets: ResolvedTarget[]): Record<nu
   return w;
 }
 
-/** "hit" = dégâts moyens d'une seule instance du sort/coup d'arme (sans PA ni nb de coups) ;
- * "turn" = ces mêmes dégâts multipliés par le nombre de coups jouables dans le tour (PA/coût). */
-export type Objective = "hit" | "turn";
-
 export interface ScoreDetail {
   score: number;
   sheet: Sheet;
-  dptByTarget: { label: string; elementKey: string; apCost: number; hitDamage: number; dpt: number; castsPerTurn: number }[];
+  dptByTarget: { label: string; elementKey: string; apCost: number; hitDamage: number }[];
   violations: string[];
   activeSets: { id: number; name: string; count: number }[];
 }
@@ -57,7 +53,6 @@ function scoreBuild(
   targets: ResolvedTarget[],
   level: number,
   constraints: { minPA?: number; minPM?: number; minCritPct?: number },
-  objective: Objective,
 ): ScoreDetail {
   const agg = aggregateBuild(build, itemSets);
   const elementWeights = buildElementWeights(build, targets);
@@ -92,10 +87,8 @@ function scoreBuild(
         elementKey: res.elementKey,
         apCost: res.apCost,
         hitDamage: res.hitDamage,
-        dpt: res.dpt,
-        castsPerTurn: res.castsPerTurn,
       });
-      scoreTotal += objective === "hit" ? res.hitDamage : res.dpt;
+      scoreTotal += res.hitDamage;
     }
   }
 
@@ -335,10 +328,9 @@ function localSearch(
   targets: ResolvedTarget[],
   level: number,
   constraints: { minPA?: number; minPM?: number; minCritPct?: number },
-  objective: Objective,
 ): { build: Build; detail: ScoreDetail } {
   let current = { ...build };
-  let detail = scoreBuild(current, itemSets, targets, level, constraints, objective);
+  let detail = scoreBuild(current, itemSets, targets, level, constraints);
 
   let improved = true;
   let guard = 0;
@@ -353,7 +345,7 @@ function localSearch(
         if ((current[slot]?.id ?? null) === (cand?.id ?? null)) continue;
         const trial = { ...current, [slot]: cand ?? undefined };
         if (!cand) delete trial[slot];
-        const d = scoreBuild(trial, itemSets, targets, level, constraints, objective);
+        const d = scoreBuild(trial, itemSets, targets, level, constraints);
         if (d.score > bestDetail.score) {
           bestDetail = d;
           bestItem = cand;
@@ -381,7 +373,6 @@ export async function optimize(
   level: number,
   targets: DamageTarget[],
   constraints: { minPA?: number; minPM?: number; minCritPct?: number },
-  objective: Objective = "hit",
 ): Promise<OptimizeResult> {
   const resolvedTargets: ResolvedTarget[] = await Promise.all(
     targets.map(async (t) => {
@@ -408,7 +399,7 @@ export async function optimize(
   // multi-départs : greedy + (si l'arme n'est pas verrouillée) jusqu'à 5 meilleures armes forcées
   // + redémarrages bruités (RESTART_SEEDS), pour couvrir bien plus de combinaisons que le seul
   // point de départ glouton — déterministe : mêmes réglages ⇒ même seed RNG ⇒ même résultat.
-  const rng = makeRng(JSON.stringify({ classId, level, targets, constraints, objective }));
+  const rng = makeRng(JSON.stringify({ classId, level, targets, constraints }));
   const seeds: Build[] = [seedAssign(pools, initialWeights), ...jitteredSeeds(pools, initialWeights, rng, RESTART_SEEDS)];
   if (!lockedWeapon) {
     const topWeapons = topN(pools.arme, initialWeights, 5);
@@ -421,7 +412,7 @@ export async function optimize(
 
   let best: { build: Build; detail: ScoreDetail } | null = null;
   for (const seed of seeds) {
-    const result = localSearch(seed, pools, itemSets, resolvedTargets, level, constraints, objective);
+    const result = localSearch(seed, pools, itemSets, resolvedTargets, level, constraints);
     if (!best || result.detail.score > best.detail.score) best = result;
   }
   if (!best) throw new Error("Aucun build généré");
@@ -446,7 +437,7 @@ export async function optimize(
             else delete trial[slotA];
             if (cb) trial[slotB] = cb;
             else delete trial[slotB];
-            const d = scoreBuild(trial, itemSets, resolvedTargets, level, constraints, objective);
+            const d = scoreBuild(trial, itemSets, resolvedTargets, level, constraints);
             if (d.score > best.detail.score) {
               best = { build: trial, detail: d };
               improvedTwoOpt = true;

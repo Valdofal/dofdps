@@ -87,7 +87,7 @@ app.post("/api/optimize", async (req, res) => {
     if (!body.classId || !body.level || !body.targets?.length) {
       return res.status(400).json({ error: "classId, level et au moins une cible (targets) sont requis" });
     }
-    const result = await optimize(body.classId, body.level, body.targets, body.constraints ?? {}, body.objective ?? "hit");
+    const result = await optimize(body.classId, body.level, body.targets, body.constraints ?? {});
 
     const slots = Object.fromEntries(
       Object.entries(result.build).map(([slot, item]) => [

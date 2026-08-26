@@ -56,6 +56,9 @@ export interface SpellLevel {
   rangeCanBeBoosted: boolean;
   criticalHitProbability: number;
   minPlayerLevel: number;
+  /** 0 = pas de limite ; sinon nombre max de lancers de CE sort par tour, indépendant du PA
+   * disponible (beaucoup de sorts ne se relancent pas juste parce qu'il reste du PA). */
+  maxCastPerTurn: number;
   effects: RawEffect[]; // dégâts en effectId (pas characteristic)
   criticalEffects: RawEffect[];
 }
@@ -114,6 +117,4 @@ export interface OptimizeRequest {
   level: number;
   targets: DamageTarget[];
   constraints?: Constraints;
-  /** "hit" (défaut) = dégâts d'une seule instance du sort/coup ; "turn" = dégâts sur tout le tour. */
-  objective?: "hit" | "turn";
 }

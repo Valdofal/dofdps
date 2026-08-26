@@ -82,7 +82,6 @@ export default function App() {
   const [minPA, setMinPA] = useState<string>("");
   const [minPM, setMinPM] = useState<string>("");
   const [minCrit, setMinCrit] = useState<string>("");
-  const [objective, setObjective] = useState<"hit" | "turn">("hit");
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -160,7 +159,6 @@ export default function App() {
         classId,
         level,
         targets,
-        objective,
         constraints: {
           minPA: minPA ? Number(minPA) : undefined,
           minPM: minPM ? Number(minPM) : undefined,
@@ -222,19 +220,6 @@ export default function App() {
             />
           </label>
 
-          <div className="field">
-            <span>Objectif à maximiser</span>
-            <div className="objective-toggle">
-              <label>
-                <input type="radio" checked={objective === "hit"} onChange={() => setObjective("hit")} />
-                Dégâts d'un coup
-              </label>
-              <label>
-                <input type="radio" checked={objective === "turn"} onChange={() => setObjective("turn")} />
-                Dégâts sur le tour (PA)
-              </label>
-            </div>
-          </div>
 
           <div className="field">
             <span>Arme (facultatif)</span>
@@ -400,10 +385,7 @@ export default function App() {
                     </div>
                     <div className="dpt-numbers">
                       <span>
-                        <b>{Math.round(d.hitDamage)}</b> dégâts / coup
-                      </span>
-                      <span>
-                        <b>{Math.round(d.dpt)}</b> dégâts / tour ({d.castsPerTurn.toFixed(1)}× à {d.apCost} PA)
+                        <b>{Math.round(d.hitDamage)}</b> dégâts ({d.apCost} PA)
                       </span>
                     </div>
                   </div>

@@ -123,11 +123,8 @@ export interface DptResult {
   normalHit: number;
   critHit: number;
   critChancePct: number;
-  /** Dégâts moyens d'UNE instance du sort/coup d'arme : (1-%crit)×normal + %crit×critique. */
+  /** Dégâts moyens d'UN lancer du sort/coup d'arme : (1-%crit)×normal + %crit×critique. */
   hitDamage: number;
-  castsPerTurn: number;
-  /** hitDamage × (PA dispo / coût PA) : dégâts moyens sur tout le tour si on ne lance que ça. */
-  dpt: number;
 }
 
 /** elementId = -1 signifie "dégâts du meilleur élément" (effectId 2822/2828) : l'élément réel
@@ -154,6 +151,35 @@ function resolveElement(elementId: number, elementOverride?: number): ReturnType
   return elementById(elementId === -1 ? (elementOverride ?? 1 /* Terre par défaut */) : elementId);
 }
 
+/** Certains sorts/armes ont PLUSIEURS lignes de dégâts dans des éléments différents en même
+ * temps (ex : Épée Maudite du Saigneur Guerrier — neutre + terre + ...), pas juste une ligne
+ * "principale" — les ignorer sous-comptait fortement leurs dégâts réels. On somme toutes les
+ * lignes, chacune avec la caractéristique/le bonus fixe de SON élément ; le bonus de dégâts
+ * critiques (`Do.Critiques`) ne s'applique qu'une fois par coup, pas par ligne. */
+function sumDamageLines(
+  normalLines: { avg: number; elementId: number }[],
+  critLines: { avg: number; elementId: number }[],
+  totals: StatTotals,
+  sheet: Sheet,
+  elementOverride?: number,
+): { normalHit: number; critHit: number; primaryElementKey: string } {
+  const pui = totals[CHAR.PUISSANCE] ?? 0;
+  let normalHit = 0;
+  let critHit = 0;
+  for (const line of normalLines) {
+    const el = resolveElement(line.elementId, elementOverride);
+    const stat = sheet.statByChar[el.statChar] ?? 0;
+    const flat = (totals[CHAR.DOMMAGES] ?? 0) + (totals[el.dmgChar] ?? 0);
+    const mult = 1 + (stat + pui) / 100;
+    const critAvg = critLines.find((l) => l.elementId === line.elementId)?.avg ?? line.avg;
+    normalHit += line.avg * mult + flat;
+    critHit += critAvg * mult + flat;
+  }
+  critHit += totals[CHAR.DO_CRITIQUES] ?? 0;
+  const primaryElementKey = resolveElement(normalLines[0].elementId, elementOverride).key;
+  return { normalHit, critHit, primaryElementKey };
+}
+
 export function computeDptForSpell(
   spellLevel: SpellLevel,
   totals: StatTotals,
@@ -163,31 +189,19 @@ export function computeDptForSpell(
   const normalLines = damageLinesOf(spellLevel.effects);
   if (!normalLines.length) return null;
   const critLines = damageLinesOf(spellLevel.criticalEffects);
-  const primary = normalLines[0];
-  const el = resolveElement(primary.elementId, elementOverride);
-  const critAvg = critLines.find((l) => l.elementId === primary.elementId)?.avg ?? primary.avg;
+  const { normalHit, critHit, primaryElementKey } = sumDamageLines(normalLines, critLines, totals, sheet, elementOverride);
 
-  const stat = sheet.statByChar[el.statChar] ?? 0;
-  const pui = totals[CHAR.PUISSANCE] ?? 0;
-  const flat = (totals[CHAR.DOMMAGES] ?? 0) + (totals[el.dmgChar] ?? 0);
-  const mult = 1 + (stat + pui) / 100;
-
-  const normalHit = primary.avg * mult + flat;
-  const critHit = critAvg * mult + flat + (totals[CHAR.DO_CRITIQUES] ?? 0);
   const c = Math.min(100, spellLevel.criticalHitProbability + sheet.critPctItems) / 100;
-  const casts = sheet.PA / Math.max(1, spellLevel.apCost);
   const hitDamage = (1 - c) * normalHit + c * critHit;
 
   return {
     label: spellLevel.spellName,
-    elementKey: el.key,
+    elementKey: primaryElementKey,
     apCost: spellLevel.apCost,
     normalHit,
     critHit,
     critChancePct: c * 100,
     hitDamage,
-    castsPerTurn: casts,
-    dpt: hitDamage * casts,
   };
 }
 
@@ -199,30 +213,20 @@ export function computeDptForWeapon(
 ): DptResult | null {
   const lines = damageLinesOf(weapon.effects);
   if (!lines.length || !weapon.apCost) return null;
-  const primary = lines[0];
-  const el = resolveElement(primary.elementId, elementOverride);
+  const { normalHit, critHit: critHitBase, primaryElementKey } = sumDamageLines(lines, [], totals, sheet, elementOverride);
+  const critHit = critHitBase + (weapon.criticalHitBonus ?? 0);
 
-  const stat = sheet.statByChar[el.statChar] ?? 0;
-  const pui = totals[CHAR.PUISSANCE] ?? 0;
-  const flat = (totals[CHAR.DOMMAGES] ?? 0) + (totals[el.dmgChar] ?? 0);
-  const mult = 1 + (stat + pui) / 100;
-
-  const normalHit = primary.avg * mult + flat;
-  const critHit = primary.avg * mult + flat + (totals[CHAR.DO_CRITIQUES] ?? 0) + (weapon.criticalHitBonus ?? 0);
   const c = Math.min(100, (weapon.criticalHitProbability ?? 0) + sheet.critPctItems) / 100;
-  const casts = sheet.PA / Math.max(1, weapon.apCost);
   const hitDamage = (1 - c) * normalHit + c * critHit;
 
   return {
     label: weapon.name,
-    elementKey: el.key,
+    elementKey: primaryElementKey,
     apCost: weapon.apCost,
     normalHit,
     critHit,
     critChancePct: c * 100,
     hitDamage,
-    castsPerTurn: casts,
-    dpt: hitDamage * casts,
   };
 }
 

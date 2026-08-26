@@ -26,7 +26,10 @@ async function fetchAll(path: string, rawQuery: string): Promise<any[]> {
     const json = (await res.json()) as { data: any[]; total: number };
     out.push(...json.data);
     skip += json.data.length;
-    if (json.data.length < PAGE_LIMIT || skip >= json.total) break;
+    // Certains endpoints (ex: /spell-variants, réponses imbriquées plus lourdes) plafonnent la
+    // taille de page réelle EN DESSOUS de $limit sans le signaler autrement que par `total` :
+    // une page plus courte que demandée ne veut donc pas forcément dire "dernière page".
+    if (json.data.length === 0 || skip >= json.total) break;
   }
   return out;
 }
@@ -181,6 +184,15 @@ export async function getItemSet(id: number): Promise<ItemSet | null> {
 // ---------------------------------------------------------------------------
 let breedsMemCache: Breed[] | null = null;
 
+/** `breeds.breedSpellsId` ne liste qu'UN id par emplacement de sort ; beaucoup de sorts ont une
+ * variante alternative (ex: Fureur/Colère de Iop, Pandanlku/Main de Pandawa) recensée seulement
+ * dans `/spell-variants` (champ `breedId` + `spellIds` par paire). Sans cette fusion, la variante
+ * "2" de chaque paire est invisible — silencieusement absente de la liste de sorts de la classe. */
+async function fetchVariantSpellIds(breedId: number): Promise<number[]> {
+  const rows = await fetchAll("/spell-variants", `breedId=${breedId}`);
+  return rows.flatMap((r) => (r.spellIds ?? []) as number[]);
+}
+
 export async function getBreeds(): Promise<Breed[]> {
   if (breedsMemCache) return breedsMemCache;
   if (!getMeta("breedsFetched")) {
@@ -188,7 +200,9 @@ export async function getBreeds(): Promise<Breed[]> {
     const insert = db.prepare("INSERT OR REPLACE INTO breeds (id, json) VALUES (?, ?)");
     db.exec("BEGIN");
     for (const r of rows) {
-      const breed: Breed = { id: r.id, name: r.name?.fr ?? r.shortName?.fr ?? `Classe ${r.id}`, spellIds: r.breedSpellsId ?? [] };
+      const variantIds = await fetchVariantSpellIds(r.id);
+      const spellIds = [...new Set([...(r.breedSpellsId ?? []), ...variantIds])];
+      const breed: Breed = { id: r.id, name: r.name?.fr ?? r.shortName?.fr ?? `Classe ${r.id}`, spellIds };
       insert.run(breed.id, JSON.stringify(breed));
     }
     db.exec("COMMIT");
@@ -219,6 +233,7 @@ export async function getSpellLevels(spellId: number): Promise<SpellLevel[]> {
       rangeCanBeBoosted: !!r.rangeCanBeBoosted,
       criticalHitProbability: r.criticalHitProbability ?? 0,
       minPlayerLevel: r.minPlayerLevel ?? 0,
+      maxCastPerTurn: r.maxCastPerTurn ?? 0,
       effects: toRawEffects(r.effects),
       criticalEffects: toRawEffects(r.criticalEffect),
     }))
