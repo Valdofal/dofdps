@@ -1,0 +1,235 @@
+import { CHAR, DAMAGE_EFFECT_IDS, DAMAGE_EFFECT_TO_ELEMENT, STAT_TIERS, elementById } from "./constants.js";
+import { computePkFromCounts, evalCriterions, parseCriterions } from "./criterions.js";
+import type { ItemSet, RawEffect, RawItem, SlotKey, SpellLevel } from "./types.js";
+
+export type StatTotals = Record<number, number>;
+
+export interface AggregatedBuild {
+  totals: StatTotals;
+  pk: number;
+  activeSets: { id: number; name: string; count: number }[];
+  itemsUsed: RawItem[];
+}
+
+function diceAverage(effect: RawEffect): number {
+  // Sur les objets/panoplies, from/to sont déjà résolus. Sur les sorts, on lit diceNum/diceSide
+  // en amont dans dofusdb.ts -> stockés ici dans from/to (voir getSpellLevels).
+  if (effect.to <= effect.from) return effect.from;
+  return (effect.from + effect.to) / 2;
+}
+
+export function addEffects(totals: StatTotals, effects: RawEffect[]): void {
+  for (const e of effects) {
+    if (e.characteristic < 0) continue; // ligne de dégâts, pas un bonus de caractéristique
+    totals[e.characteristic] = (totals[e.characteristic] ?? 0) + diceAverage(e);
+  }
+}
+
+export function aggregateBuild(items: Partial<Record<SlotKey, RawItem>>, itemSets: Map<number, ItemSet>): AggregatedBuild {
+  const totals: StatTotals = {};
+  const countBySet = new Map<number, number>();
+  const itemsUsed = Object.values(items).filter((x): x is RawItem => !!x);
+
+  for (const item of itemsUsed) {
+    addEffects(totals, item.effects);
+    if (item.itemSetId >= 0) countBySet.set(item.itemSetId, (countBySet.get(item.itemSetId) ?? 0) + 1);
+  }
+
+  const activeSets: { id: number; name: string; count: number }[] = [];
+  for (const [setId, count] of countBySet.entries()) {
+    if (count < 2) continue;
+    const set = itemSets.get(setId);
+    if (!set) continue;
+    const bonus = set.bonusesByCount[count];
+    if (bonus) addEffects(totals, bonus);
+    activeSets.push({ id: setId, name: set.name, count });
+  }
+
+  const pk = computePkFromCounts(countBySet);
+  return { totals, pk, activeSets, itemsUsed };
+}
+
+export function investedPoints(level: number): number {
+  return Math.max(0, (level - 1) * 5);
+}
+
+/** Convertit un nombre de "points bruts" en valeur de caractéristique, selon les paliers de coût
+ * (1:1 jusqu'à 100 de stat, puis 2:1 jusqu'à 200, 3:1 jusqu'à 300, 4:1 au-delà). */
+export function pointsToStatValue(rawPoints: number): number {
+  let remaining = Math.max(0, rawPoints);
+  let value = 0;
+  for (let i = 0; i < STAT_TIERS.length && remaining > 0; i++) {
+    const [tierStart, cost] = STAT_TIERS[i];
+    const tierEnd = STAT_TIERS[i + 1]?.[0] ?? Infinity;
+    const tierCapacity = tierEnd - tierStart; // en points de stat
+    const costToFillTier = tierCapacity === Infinity ? Infinity : tierCapacity * cost;
+    if (remaining >= costToFillTier) {
+      value += tierCapacity;
+      remaining -= costToFillTier;
+    } else {
+      value += remaining / cost;
+      remaining = 0;
+    }
+  }
+  return Math.floor(value);
+}
+
+export interface Sheet {
+  level: number;
+  PA: number;
+  PM: number;
+  critPctItems: number;
+  vitalite: number;
+  pv: number;
+  statByChar: Record<number, number>; // caractéristique -> valeur finale (objets + points investis)
+}
+
+/** `elementWeights`: poids par characteristic-id de la stat primaire visée (Force/Int/Chance/Agi),
+ * utilisé pour répartir les points de caractéristiques entre éléments joués. */
+export function computeSheet(
+  totals: StatTotals,
+  level: number,
+  elementWeights: Record<number, number>,
+): Sheet {
+  const paBase = level >= 100 ? 7 : 6;
+  const PA = Math.min(12, paBase + (totals[CHAR.PA] ?? 0));
+  const PM = Math.min(6, 3 + (totals[CHAR.PM] ?? 0));
+
+  const rawPoints = investedPoints(level);
+  const weightSum = Object.values(elementWeights).reduce((a, b) => a + b, 0) || 1;
+
+  const statByChar: Record<number, number> = {};
+  for (const [charIdStr, w] of Object.entries(elementWeights)) {
+    const charId = Number(charIdStr);
+    const invested = pointsToStatValue((rawPoints * w) / weightSum);
+    statByChar[charId] = (totals[charId] ?? 0) + invested;
+  }
+
+  return {
+    level,
+    PA,
+    PM,
+    critPctItems: totals[CHAR.CRIT_PCT] ?? 0,
+    vitalite: totals[CHAR.VITALITE] ?? 0,
+    pv: 50 + 5 * level + (totals[CHAR.VITALITE] ?? 0),
+    statByChar,
+  };
+}
+
+export interface DptResult {
+  label: string;
+  elementKey: string;
+  apCost: number;
+  normalHit: number;
+  critHit: number;
+  critChancePct: number;
+  /** Dégâts moyens d'UNE instance du sort/coup d'arme : (1-%crit)×normal + %crit×critique. */
+  hitDamage: number;
+  castsPerTurn: number;
+  /** hitDamage × (PA dispo / coût PA) : dégâts moyens sur tout le tour si on ne lance que ça. */
+  dpt: number;
+}
+
+export function damageLinesOf(effects: RawEffect[]): { avg: number; elementId: number }[] {
+  return effects
+    .filter((e) => e.characteristic < 0 && DAMAGE_EFFECT_TO_ELEMENT[e.effectId] !== undefined)
+    .map((e) => ({ avg: diceAverage(e), elementId: DAMAGE_EFFECT_TO_ELEMENT[e.effectId] }))
+    .sort((a, b) => b.avg - a.avg);
+}
+
+export function computeDptForSpell(spellLevel: SpellLevel, totals: StatTotals, sheet: Sheet): DptResult | null {
+  const normalLines = damageLinesOf(spellLevel.effects);
+  if (!normalLines.length) return null;
+  const critLines = damageLinesOf(spellLevel.criticalEffects);
+  const primary = normalLines[0];
+  const el = elementById(primary.elementId);
+  const critAvg = critLines.find((l) => l.elementId === primary.elementId)?.avg ?? primary.avg;
+
+  const stat = sheet.statByChar[el.statChar] ?? 0;
+  const pui = totals[CHAR.PUISSANCE] ?? 0;
+  const flat = (totals[CHAR.DOMMAGES] ?? 0) + (totals[el.dmgChar] ?? 0);
+  const mult = 1 + (stat + pui) / 100;
+
+  const normalHit = primary.avg * mult + flat;
+  const critHit = critAvg * mult + flat + (totals[CHAR.DO_CRITIQUES] ?? 0);
+  const c = Math.min(100, spellLevel.criticalHitProbability + sheet.critPctItems) / 100;
+  const casts = sheet.PA / Math.max(1, spellLevel.apCost);
+  const hitDamage = (1 - c) * normalHit + c * critHit;
+
+  return {
+    label: spellLevel.spellName,
+    elementKey: el.key,
+    apCost: spellLevel.apCost,
+    normalHit,
+    critHit,
+    critChancePct: c * 100,
+    hitDamage,
+    castsPerTurn: casts,
+    dpt: hitDamage * casts,
+  };
+}
+
+export function computeDptForWeapon(weapon: RawItem, totals: StatTotals, sheet: Sheet): DptResult | null {
+  const lines = damageLinesOf(weapon.effects);
+  if (!lines.length || !weapon.apCost) return null;
+  const primary = lines[0];
+  const el = elementById(primary.elementId);
+
+  const stat = sheet.statByChar[el.statChar] ?? 0;
+  const pui = totals[CHAR.PUISSANCE] ?? 0;
+  const flat = (totals[CHAR.DOMMAGES] ?? 0) + (totals[el.dmgChar] ?? 0);
+  const mult = 1 + (stat + pui) / 100;
+
+  const normalHit = primary.avg * mult + flat;
+  const critHit = primary.avg * mult + flat + (totals[CHAR.DO_CRITIQUES] ?? 0) + (weapon.criticalHitBonus ?? 0);
+  const c = Math.min(100, (weapon.criticalHitProbability ?? 0) + sheet.critPctItems) / 100;
+  const casts = sheet.PA / Math.max(1, weapon.apCost);
+  const hitDamage = (1 - c) * normalHit + c * critHit;
+
+  return {
+    label: weapon.name,
+    elementKey: el.key,
+    apCost: weapon.apCost,
+    normalHit,
+    critHit,
+    critChancePct: c * 100,
+    hitDamage,
+    castsPerTurn: casts,
+    dpt: hitDamage * casts,
+  };
+}
+
+/** true si l'objet est équipable au vu du build complet (conditions de port §4bis stuffopti). */
+export function itemCriterionsSatisfied(
+  item: RawItem,
+  sheet: Sheet,
+  totals: StatTotals,
+  pk: number,
+): boolean {
+  const ast = parseCriterions(item.criterions);
+  if (!ast) return true;
+  return evalCriterions(ast, (code) => {
+    switch (code) {
+      case "CS":
+        return totals[CHAR.FORCE] ?? 0;
+      case "CI":
+        return totals[CHAR.INTELLIGENCE] ?? 0;
+      case "CC":
+        return totals[CHAR.CHANCE] ?? 0;
+      case "CA":
+        return totals[CHAR.AGILITE] ?? 0;
+      case "CV":
+        return totals[CHAR.VITALITE] ?? 0;
+      case "CW":
+        return totals[CHAR.SAGESSE] ?? 0;
+      case "CP":
+        return sheet.PA;
+      case "CM":
+        return sheet.PM;
+      case "PK":
+        return pk;
+      default:
+        return undefined;
+    }
+  });
+}

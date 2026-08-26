@@ -1,0 +1,326 @@
+import { CHAR, SUPERTYPE, elementById } from "./constants.js";
+import { aggregateBuild, computeDptForSpell, computeDptForWeapon, computeSheet, damageLinesOf, itemCriterionsSatisfied } from "./damage.js";
+import type { Sheet } from "./damage.js";
+import { getItemSet, getItemTypeMap, getItemsUpToLevel, getSpellAtLevel } from "./dofusdb.js";
+import type { DamageTarget, ItemSet, RawItem, SlotKey, SpellLevel } from "./types.js";
+import { ALL_SLOTS, DOFUS_SLOTS } from "./types.js";
+
+type Build = Partial<Record<SlotKey, RawItem>>;
+
+interface ResolvedTarget extends DamageTarget {
+  spellLevel?: SpellLevel;
+}
+
+const VIOLATION_PENALTY = 1e7;
+const CONSTRAINT_K_PA = 8000;
+const CONSTRAINT_K_PM = 8000;
+const CONSTRAINT_K_CRIT = 300;
+
+function buildElementWeights(build: Build, targets: ResolvedTarget[]): Record<number, number> {
+  const w: Record<number, number> = {};
+  for (const t of targets) {
+    let elId: number | null = null;
+    if (t.type === "spell" && t.spellLevel) {
+      elId = damageLinesOf(t.spellLevel.effects)[0]?.elementId ?? null;
+    } else if (t.type === "weapon" && build.arme) {
+      elId = damageLinesOf(build.arme.effects)[0]?.elementId ?? null;
+    }
+    if (elId === null) continue;
+    const statChar = elementById(elId).statChar;
+    w[statChar] = (w[statChar] ?? 0) + t.weight;
+  }
+  if (!Object.keys(w).length) w[CHAR.FORCE] = 1;
+  return w;
+}
+
+/** "hit" = dégâts moyens d'une seule instance du sort/coup d'arme (sans PA ni nb de coups) ;
+ * "turn" = ces mêmes dégâts multipliés par le nombre de coups jouables dans le tour (PA/coût). */
+export type Objective = "hit" | "turn";
+
+export interface ScoreDetail {
+  score: number;
+  sheet: Sheet;
+  dptByTarget: { label: string; elementKey: string; apCost: number; hitDamage: number; dpt: number; castsPerTurn: number }[];
+  violations: string[];
+  activeSets: { id: number; name: string; count: number }[];
+}
+
+function scoreBuild(
+  build: Build,
+  itemSets: Map<number, ItemSet>,
+  targets: ResolvedTarget[],
+  level: number,
+  constraints: { minPA?: number; minPM?: number; minCritPct?: number },
+  objective: Objective,
+): ScoreDetail {
+  const agg = aggregateBuild(build, itemSets);
+  const elementWeights = buildElementWeights(build, targets);
+  const sheet = computeSheet(agg.totals, level, elementWeights);
+
+  const violations: string[] = [];
+  for (const item of agg.itemsUsed) {
+    if (!itemCriterionsSatisfied(item, sheet, agg.totals, agg.pk)) violations.push(item.name);
+  }
+
+  const dptByTarget: ScoreDetail["dptByTarget"] = [];
+  let scoreTotal = 0;
+  for (const t of targets) {
+    const res =
+      t.type === "spell" && t.spellLevel
+        ? computeDptForSpell(t.spellLevel, agg.totals, sheet)
+        : t.type === "weapon" && build.arme
+          ? computeDptForWeapon(build.arme, agg.totals, sheet)
+          : null;
+    if (res) {
+      dptByTarget.push({
+        label: res.label,
+        elementKey: res.elementKey,
+        apCost: res.apCost,
+        hitDamage: res.hitDamage,
+        dpt: res.dpt,
+        castsPerTurn: res.castsPerTurn,
+      });
+      scoreTotal += t.weight * (objective === "hit" ? res.hitDamage : res.dpt);
+    }
+  }
+
+  let penalty = violations.length * VIOLATION_PENALTY;
+  if (constraints.minPA && sheet.PA < constraints.minPA) penalty += CONSTRAINT_K_PA * (constraints.minPA - sheet.PA);
+  if (constraints.minPM && sheet.PM < constraints.minPM) penalty += CONSTRAINT_K_PM * (constraints.minPM - sheet.PM);
+  if (constraints.minCritPct && sheet.critPctItems < constraints.minCritPct)
+    penalty += CONSTRAINT_K_CRIT * (constraints.minCritPct - sheet.critPctItems);
+
+  return { score: scoreTotal - penalty, sheet, dptByTarget, violations, activeSets: agg.activeSets };
+}
+
+// ---------------------------------------------------------------------------
+// Pools par emplacement
+// ---------------------------------------------------------------------------
+interface Pools {
+  amulette: RawItem[];
+  arme: RawItem[];
+  bouclier: RawItem[];
+  ceinture: RawItem[];
+  bottes: RawItem[];
+  chapeau: RawItem[];
+  cape: RawItem[];
+  anneau: RawItem[];
+  familier: RawItem[];
+  dofus: RawItem[];
+}
+
+function prescore(item: RawItem, elementWeights: Record<number, number>): number {
+  let s = 0;
+  for (const e of item.effects) {
+    if (e.characteristic < 0) {
+      // ligne de dégâts (arme) : approx via moyenne du dé
+      s += ((e.from + e.to) / 2) * 2;
+      continue;
+    }
+    const v = (e.from + e.to) / 2;
+    if (elementWeights[e.characteristic]) s += v * 20 * elementWeights[e.characteristic];
+    else if (e.characteristic === CHAR.PA) s += v * 4000;
+    else if (e.characteristic === CHAR.PM) s += v * 2500;
+    else if (e.characteristic === CHAR.DOMMAGES) s += v * 6;
+    else if (([CHAR.DMG_TERRE, CHAR.DMG_FEU, CHAR.DMG_EAU, CHAR.DMG_AIR, CHAR.DMG_NEUTRE] as number[]).includes(e.characteristic)) s += v * 5;
+    else if (e.characteristic === CHAR.CRIT_PCT) s += v * 25;
+    else if (e.characteristic === CHAR.PUISSANCE) s += v * 3;
+    else if (e.characteristic === CHAR.VITALITE) s += v * 0.4;
+    else s += v * 0.1;
+  }
+  return s;
+}
+
+const POOL_SIZE = 55;
+
+function topN(items: RawItem[], elementWeights: Record<number, number>, n: number): RawItem[] {
+  return [...items].sort((a, b) => prescore(b, elementWeights) - prescore(a, elementWeights)).slice(0, n);
+}
+
+async function buildPools(level: number, elementWeights: Record<number, number>): Promise<Pools> {
+  const [items, typeMap] = await Promise.all([getItemsUpToLevel(level), getItemTypeMap()]);
+  const bySuper = (st: number) => items.filter((it) => typeMap.get(it.typeId) === st);
+
+  return {
+    amulette: topN(bySuper(SUPERTYPE.AMULETTE), elementWeights, POOL_SIZE),
+    arme: topN(bySuper(SUPERTYPE.ARME), elementWeights, POOL_SIZE),
+    bouclier: topN(bySuper(SUPERTYPE.BOUCLIER), elementWeights, POOL_SIZE),
+    ceinture: topN(bySuper(SUPERTYPE.CEINTURE), elementWeights, POOL_SIZE),
+    bottes: topN(bySuper(SUPERTYPE.BOTTES), elementWeights, POOL_SIZE),
+    chapeau: topN(bySuper(SUPERTYPE.CHAPEAU), elementWeights, POOL_SIZE),
+    cape: topN(bySuper(SUPERTYPE.CAPE), elementWeights, POOL_SIZE),
+    anneau: topN(bySuper(SUPERTYPE.ANNEAU), elementWeights, POOL_SIZE),
+    familier: topN(bySuper(SUPERTYPE.FAMILIER), elementWeights, POOL_SIZE),
+    dofus: topN(bySuper(SUPERTYPE.DOFUS_TROPHEE), elementWeights, POOL_SIZE * 2),
+  };
+}
+
+function candidatesForSlot(slot: SlotKey, pools: Pools, build: Build): (RawItem | null)[] {
+  if (slot === "amulette") return pools.amulette;
+  if (slot === "arme") return pools.arme;
+  if (slot === "bouclier") return build.arme?.twoHanded ? [null] : [null, ...pools.bouclier];
+  if (slot === "ceinture") return pools.ceinture;
+  if (slot === "bottes") return pools.bottes;
+  if (slot === "chapeau") return pools.chapeau;
+  if (slot === "cape") return pools.cape;
+  if (slot === "anneau1" || slot === "anneau2") return pools.anneau;
+  if (slot === "familier") return [null, ...pools.familier];
+  if (DOFUS_SLOTS.includes(slot)) {
+    const usedIds = new Set(
+      DOFUS_SLOTS.filter((s) => s !== slot)
+        .map((s) => build[s]?.id)
+        .filter((x): x is number => x !== undefined),
+    );
+    return [null, ...pools.dofus.filter((it) => !usedIds.has(it.id))];
+  }
+  return [null];
+}
+
+async function preloadItemSets(pools: Pools): Promise<Map<number, ItemSet>> {
+  const ids = new Set<number>();
+  for (const list of Object.values(pools)) for (const it of list) if (it.itemSetId >= 0) ids.add(it.itemSetId);
+  const sets = await Promise.all([...ids].map((id) => getItemSet(id)));
+  const map = new Map<number, ItemSet>();
+  sets.forEach((s, i) => {
+    if (s) map.set([...ids][i], s);
+  });
+  return map;
+}
+
+function seedAssign(pools: Pools, elementWeights: Record<number, number>): Build {
+  const build: Build = {};
+  for (const slot of ALL_SLOTS) {
+    const cands = candidatesForSlot(slot, pools, build);
+    let best: RawItem | null = null;
+    let bestScore = slot === "bouclier" || slot === "familier" || DOFUS_SLOTS.includes(slot) ? -1 : -Infinity;
+    for (const c of cands) {
+      const s = c ? prescore(c, elementWeights) : 0;
+      if (s > bestScore) {
+        bestScore = s;
+        best = c;
+      }
+    }
+    if (best) build[slot] = best;
+  }
+  return build;
+}
+
+function localSearch(
+  build: Build,
+  pools: Pools,
+  itemSets: Map<number, ItemSet>,
+  targets: ResolvedTarget[],
+  level: number,
+  constraints: { minPA?: number; minPM?: number; minCritPct?: number },
+  objective: Objective,
+): { build: Build; detail: ScoreDetail } {
+  let current = { ...build };
+  let detail = scoreBuild(current, itemSets, targets, level, constraints, objective);
+
+  let improved = true;
+  let guard = 0;
+  while (improved && guard < 40) {
+    improved = false;
+    guard++;
+    for (const slot of ALL_SLOTS) {
+      const cands = candidatesForSlot(slot, pools, current);
+      let bestItem = current[slot] ?? null;
+      let bestDetail = detail;
+      for (const cand of cands) {
+        if ((current[slot]?.id ?? null) === (cand?.id ?? null)) continue;
+        const trial = { ...current, [slot]: cand ?? undefined };
+        if (!cand) delete trial[slot];
+        const d = scoreBuild(trial, itemSets, targets, level, constraints, objective);
+        if (d.score > bestDetail.score) {
+          bestDetail = d;
+          bestItem = cand;
+        }
+      }
+      if (bestDetail.score > detail.score) {
+        if (bestItem) current[slot] = bestItem;
+        else delete current[slot];
+        detail = bestDetail;
+        improved = true;
+      }
+    }
+  }
+  return { build: current, detail };
+}
+
+export interface OptimizeResult {
+  build: Build;
+  detail: ScoreDetail;
+  targets: ResolvedTarget[];
+}
+
+export async function optimize(
+  classId: number,
+  level: number,
+  targets: DamageTarget[],
+  constraints: { minPA?: number; minPM?: number; minCritPct?: number },
+  objective: Objective = "hit",
+): Promise<OptimizeResult> {
+  const resolvedTargets: ResolvedTarget[] = await Promise.all(
+    targets.map(async (t) => {
+      if (t.type === "spell" && t.spellId) {
+        const sl = await getSpellAtLevel(t.spellId, level);
+        return { ...t, spellLevel: sl ?? undefined };
+      }
+      return { ...t };
+    }),
+  );
+
+  // premières pondérations d'éléments à partir des seuls sorts (l'arme n'est pas encore choisie)
+  const initialWeights = buildElementWeights({}, resolvedTargets);
+  const pools = await buildPools(level, initialWeights);
+  const itemSets = await preloadItemSets(pools);
+
+  // multi-départs : greedy + jusqu'à 5 meilleures armes forcées
+  const seeds: Build[] = [seedAssign(pools, initialWeights)];
+  const topWeapons = topN(pools.arme, initialWeights, 5);
+  for (const w of topWeapons) {
+    const seed = seedAssign(pools, initialWeights);
+    seed.arme = w;
+    seeds.push(seed);
+  }
+
+  let best: { build: Build; detail: ScoreDetail } | null = null;
+  for (const seed of seeds) {
+    const result = localSearch(seed, pools, itemSets, resolvedTargets, level, constraints, objective);
+    if (!best || result.detail.score > best.detail.score) best = result;
+  }
+  if (!best) throw new Error("Aucun build généré");
+
+  // passe 2-opt allégée : couples d'emplacements, candidats restreints au top 12
+  const slotsForTwoOpt = ALL_SLOTS;
+  let improvedTwoOpt = true;
+  let guard = 0;
+  while (improvedTwoOpt && guard < 3) {
+    improvedTwoOpt = false;
+    guard++;
+    for (let i = 0; i < slotsForTwoOpt.length; i++) {
+      for (let j = i + 1; j < slotsForTwoOpt.length; j++) {
+        const slotA = slotsForTwoOpt[i];
+        const slotB = slotsForTwoOpt[j];
+        const candsA = candidatesForSlot(slotA, pools, best.build).slice(0, 12);
+        const candsB0 = candidatesForSlot(slotB, pools, best.build).slice(0, 12);
+        for (const ca of candsA) {
+          for (const cb of candsB0) {
+            const trial: Build = { ...best.build };
+            if (ca) trial[slotA] = ca;
+            else delete trial[slotA];
+            if (cb) trial[slotB] = cb;
+            else delete trial[slotB];
+            const d = scoreBuild(trial, itemSets, resolvedTargets, level, constraints, objective);
+            if (d.score > best.detail.score) {
+              best = { build: trial, detail: d };
+              improvedTwoOpt = true;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  return { build: best.build, detail: best.detail, targets: resolvedTargets };
+}
