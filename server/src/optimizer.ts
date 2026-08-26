@@ -1,7 +1,7 @@
 import { CHAR, SUPERTYPE, elementById } from "./constants.js";
 import { aggregateBuild, computeDptForSpell, computeDptForWeapon, computeSheet, damageLinesOf, itemCriterionsSatisfied } from "./damage.js";
 import type { Sheet } from "./damage.js";
-import { getItemSet, getItemTypeMap, getItemsUpToLevel, getSpellAtLevel } from "./dofusdb.js";
+import { getItemById, getItemSet, getItemTypeMap, getItemsUpToLevel, getSpellAtLevel } from "./dofusdb.js";
 import type { DamageTarget, ItemSet, RawItem, SlotKey, SpellLevel } from "./types.js";
 import { ALL_SLOTS, DOFUS_SLOTS } from "./types.js";
 
@@ -27,7 +27,7 @@ function buildElementWeights(build: Build, targets: ResolvedTarget[]): Record<nu
     }
     if (elId === null) continue;
     const statChar = elementById(elId).statChar;
-    w[statChar] = (w[statChar] ?? 0) + t.weight;
+    w[statChar] = (w[statChar] ?? 0) + 1;
   }
   if (!Object.keys(w).length) w[CHAR.FORCE] = 1;
   return w;
@@ -80,7 +80,7 @@ function scoreBuild(
         dpt: res.dpt,
         castsPerTurn: res.castsPerTurn,
       });
-      scoreTotal += t.weight * (objective === "hit" ? res.hitDamage : res.dpt);
+      scoreTotal += objective === "hit" ? res.hitDamage : res.dpt;
     }
   }
 
@@ -270,18 +270,27 @@ export async function optimize(
     }),
   );
 
+  // Arme précise sélectionnée par l'utilisateur (cible "weapon" avec weaponId) : verrouillée
+  // dans le build, l'optimiseur ne cherche plus l'arme, seulement le reste.
+  const lockedWeaponId = targets.find((t) => t.type === "weapon" && t.weaponId)?.weaponId;
+  const lockedWeapon = lockedWeaponId ? await getItemById(lockedWeaponId, level) : null;
+  if (lockedWeaponId && !lockedWeapon) throw new Error("Arme introuvable pour ce niveau");
+
   // premières pondérations d'éléments à partir des seuls sorts (l'arme n'est pas encore choisie)
   const initialWeights = buildElementWeights({}, resolvedTargets);
   const pools = await buildPools(level, initialWeights);
+  if (lockedWeapon) pools.arme = [lockedWeapon];
   const itemSets = await preloadItemSets(pools);
 
-  // multi-départs : greedy + jusqu'à 5 meilleures armes forcées
+  // multi-départs : greedy + (si l'arme n'est pas verrouillée) jusqu'à 5 meilleures armes forcées
   const seeds: Build[] = [seedAssign(pools, initialWeights)];
-  const topWeapons = topN(pools.arme, initialWeights, 5);
-  for (const w of topWeapons) {
-    const seed = seedAssign(pools, initialWeights);
-    seed.arme = w;
-    seeds.push(seed);
+  if (!lockedWeapon) {
+    const topWeapons = topN(pools.arme, initialWeights, 5);
+    for (const w of topWeapons) {
+      const seed = seedAssign(pools, initialWeights);
+      seed.arme = w;
+      seeds.push(seed);
+    }
   }
 
   let best: { build: Build; detail: ScoreDetail } | null = null;

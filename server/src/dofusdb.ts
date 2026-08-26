@@ -137,6 +137,25 @@ export async function getItemsUpToLevel(maxLevel: number): Promise<RawItem[]> {
   return rows.map((r) => rowToItem(r.json));
 }
 
+export async function getItemById(id: number, maxLevel: number): Promise<RawItem | null> {
+  await ensureItemsFetchedUpTo(maxLevel);
+  const row = db.prepare("SELECT json FROM items WHERE id = ?").get(id) as { json: string } | undefined;
+  return row ? rowToItem(row.json) : null;
+}
+
+/** Armes dont le nom contient `query` (insensible à la casse), niveau <= maxLevel — pour la
+ * recherche d'une arme précise à verrouiller dans le build. */
+export async function searchWeapons(query: string, maxLevel: number, limit = 20): Promise<RawItem[]> {
+  const items = await getItemsUpToLevel(maxLevel);
+  const typeMap = await getItemTypeMap();
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  return items
+    .filter((it) => typeMap.get(it.typeId) === SUPERTYPE.ARME && it.name.toLowerCase().includes(q))
+    .sort((a, b) => b.level - a.level)
+    .slice(0, limit);
+}
+
 // ---------------------------------------------------------------------------
 // item-sets — cache SQLite, chargement paresseux (un set à la fois, à la demande)
 // ---------------------------------------------------------------------------

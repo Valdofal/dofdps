@@ -97,7 +97,7 @@ export const ALL_SLOTS: SlotKey[] = [
 export interface DamageTarget {
   type: "spell" | "weapon";
   spellId?: number; // requis si type === "spell"
-  weight: number; // >= 0
+  weaponId?: number; // requis si type === "weapon" : arme précise, verrouillée dans le stuff
 }
 
 export interface Constraints {

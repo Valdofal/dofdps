@@ -3,7 +3,7 @@ import cors from "cors";
 import express from "express";
 import { DAMAGE_EFFECT_IDS, DAMAGE_EFFECT_TO_ELEMENT, elementById } from "./constants.js";
 import { buildDofusBookUrl } from "./dofusbook.js";
-import { getBreeds, getSpellAtLevel } from "./dofusdb.js";
+import { getBreeds, getSpellAtLevel, searchWeapons } from "./dofusdb.js";
 import { optimize } from "./optimizer.js";
 import type { OptimizeRequest } from "./types.js";
 
@@ -50,6 +50,19 @@ app.get("/api/classes/:id/spells", async (req, res) => {
     // dédoublonne par spellId (un sort peut apparaître via plusieurs grades déjà résolus identiques)
     const uniq = new Map(damageSpells.map((s) => [s.spellId, s]));
     res.json([...uniq.values()].sort((a, b) => a.name.localeCompare(b.name)));
+  } catch (err) {
+    console.error(err);
+    res.status(502).json({ error: "DofusDB indisponible" });
+  }
+});
+
+app.get("/api/weapons", async (req, res) => {
+  try {
+    const q = String(req.query.q ?? "");
+    const level = Number(req.query.level ?? 200);
+    if (q.trim().length < 2) return res.json([]);
+    const weapons = await searchWeapons(q, level);
+    res.json(weapons.map((w) => ({ id: w.id, name: w.name, level: w.level, img: w.img })));
   } catch (err) {
     console.error(err);
     res.status(502).json({ error: "DofusDB indisponible" });

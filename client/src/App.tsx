@@ -4,9 +4,12 @@ import {
   getClasses,
   getSpells,
   postOptimize,
+  searchWeapons,
   type ClassSummary,
+  type DamageTarget,
   type OptimizeResponse,
   type SpellSummary,
+  type WeaponSummary,
 } from "./api";
 
 const SLOT_ORDER = [
@@ -62,8 +65,12 @@ export default function App() {
 
   const [spells, setSpells] = useState<SpellSummary[]>([]);
   const [spellsLoading, setSpellsLoading] = useState(false);
-  const [selectedSpells, setSelectedSpells] = useState<Record<number, number>>({}); // spellId -> poids
-  const [weaponWeight, setWeaponWeight] = useState<number | null>(1); // null = décoché
+  const [selectedSpells, setSelectedSpells] = useState<Set<number>>(new Set());
+
+  const [weaponQuery, setWeaponQuery] = useState("");
+  const [weaponResults, setWeaponResults] = useState<WeaponSummary[]>([]);
+  const [weaponSearching, setWeaponSearching] = useState(false);
+  const [selectedWeapon, setSelectedWeapon] = useState<WeaponSummary | null>(null);
 
   const [minPA, setMinPA] = useState<string>("");
   const [minPM, setMinPM] = useState<string>("");
@@ -86,14 +93,37 @@ export default function App() {
   useEffect(() => {
     if (classId === null) return;
     setSpellsLoading(true);
-    setSelectedSpells({});
+    setSelectedSpells(new Set());
     getSpells(classId, level)
       .then(setSpells)
       .catch((e) => setError(e.message))
       .finally(() => setSpellsLoading(false));
   }, [classId, level]);
 
-  const targetsCount = Object.keys(selectedSpells).length + (weaponWeight !== null ? 1 : 0);
+  // Une arme choisie à un niveau donné peut ne plus être équipable si le niveau change.
+  useEffect(() => {
+    setSelectedWeapon(null);
+    setWeaponQuery("");
+    setWeaponResults([]);
+  }, [level]);
+
+  useEffect(() => {
+    const q = weaponQuery.trim();
+    if (q.length < 2) {
+      setWeaponResults([]);
+      return;
+    }
+    setWeaponSearching(true);
+    const timer = setTimeout(() => {
+      searchWeapons(q, level)
+        .then(setWeaponResults)
+        .catch((e) => setError(e.message))
+        .finally(() => setWeaponSearching(false));
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [weaponQuery, level]);
+
+  const targetsCount = selectedSpells.size + (selectedWeapon ? 1 : 0);
 
   const canSubmit = classId !== null && targetsCount > 0 && !loading;
 
@@ -103,13 +133,9 @@ export default function App() {
     setError(null);
     setResult(null);
     try {
-      const targets = [
-        ...Object.entries(selectedSpells).map(([spellId, weight]) => ({
-          type: "spell" as const,
-          spellId: Number(spellId),
-          weight,
-        })),
-        ...(weaponWeight !== null ? [{ type: "weapon" as const, weight: weaponWeight }] : []),
+      const targets: DamageTarget[] = [
+        ...[...selectedSpells].map((spellId) => ({ type: "spell" as const, spellId })),
+        ...(selectedWeapon ? [{ type: "weapon" as const, weaponId: selectedWeapon.id }] : []),
       ];
       const res = await postOptimize({
         classId,
@@ -192,31 +218,63 @@ export default function App() {
           </div>
 
           <div className="field">
-            <span>Cibles de dégâts</span>
-            <label className="target-row">
-              <input
-                type="checkbox"
-                checked={weaponWeight !== null}
-                onChange={(e) => setWeaponWeight(e.target.checked ? 1 : null)}
-              />
-              <span className="target-name">⚔ Dégâts de l'arme équipée</span>
-              {weaponWeight !== null && (
+            <span>Arme (facultatif)</span>
+            {selectedWeapon ? (
+              <div className="selected-weapon">
+                <span className="target-name">⚔ {selectedWeapon.name} <small>(niv. {selectedWeapon.level})</small></span>
+                <button
+                  type="button"
+                  className="chip-remove"
+                  onClick={() => {
+                    setSelectedWeapon(null);
+                    setWeaponQuery("");
+                  }}
+                  title="Retirer cette arme"
+                >
+                  ✕
+                </button>
+              </div>
+            ) : (
+              <div className="weapon-search">
                 <input
-                  className="weight-input"
-                  type="number"
-                  min={1}
-                  max={10}
-                  value={weaponWeight}
-                  onChange={(e) => setWeaponWeight(Number(e.target.value) || 1)}
-                  title="Poids dans l'objectif"
+                  type="text"
+                  placeholder="Chercher une arme par nom…"
+                  value={weaponQuery}
+                  onChange={(e) => setWeaponQuery(e.target.value)}
                 />
-              )}
-            </label>
+                {weaponSearching && <p className="hint">Recherche…</p>}
+                {weaponResults.length > 0 && (
+                  <div className="weapon-results">
+                    {weaponResults.map((w) => (
+                      <button
+                        type="button"
+                        className="weapon-result-row"
+                        key={w.id}
+                        onClick={() => {
+                          setSelectedWeapon(w);
+                          setWeaponQuery("");
+                          setWeaponResults([]);
+                        }}
+                      >
+                        {w.name} <small>(niv. {w.level})</small>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+            <p className="hint small">
+              L'arme choisie est verrouillée dans le stuff : l'optimiseur cherche le reste de
+              l'équipement pour maximiser ses dégâts.
+            </p>
+          </div>
 
+          <div className="field">
+            <span>Sorts</span>
             {spellsLoading && <p className="hint">Chargement des sorts…</p>}
             <div className="spell-list">
               {spells.map((s) => {
-                const checked = s.spellId in selectedSpells;
+                const checked = selectedSpells.has(s.spellId);
                 return (
                   <label className="target-row" key={s.spellId}>
                     <input
@@ -224,9 +282,9 @@ export default function App() {
                       checked={checked}
                       onChange={(e) =>
                         setSelectedSpells((prev) => {
-                          const next = { ...prev };
-                          if (e.target.checked) next[s.spellId] = 1;
-                          else delete next[s.spellId];
+                          const next = new Set(prev);
+                          if (e.target.checked) next.add(s.spellId);
+                          else next.delete(s.spellId);
                           return next;
                         })
                       }
@@ -235,19 +293,6 @@ export default function App() {
                     <span className="target-name">
                       {s.name} <small>({s.apCost} PA, portée {s.range})</small>
                     </span>
-                    {checked && (
-                      <input
-                        className="weight-input"
-                        type="number"
-                        min={1}
-                        max={10}
-                        value={selectedSpells[s.spellId]}
-                        onChange={(e) =>
-                          setSelectedSpells((prev) => ({ ...prev, [s.spellId]: Number(e.target.value) || 1 }))
-                        }
-                        title="Poids dans l'objectif"
-                      />
-                    )}
                   </label>
                 );
               })}

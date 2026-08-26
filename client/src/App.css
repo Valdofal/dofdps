@@ -144,9 +144,72 @@ select {
   color: var(--muted);
 }
 
-.weight-input {
-  width: 46px;
-  padding: 4px 6px;
+.weapon-search input[type="text"] {
+  width: 100%;
+  background: var(--bg2);
+  border: 1px solid var(--line);
+  color: var(--txt);
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 14px;
+}
+
+.weapon-results {
+  margin-top: 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.weapon-result-row {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: var(--panel2);
+  color: var(--txt);
+  border: none;
+  border-bottom: 1px solid var(--line);
+  padding: 8px 10px;
+  font-size: 13.5px;
+  cursor: pointer;
+}
+
+.weapon-result-row:last-child {
+  border-bottom: none;
+}
+
+.weapon-result-row:hover {
+  background: var(--bg2);
+}
+
+.weapon-result-row small {
+  color: var(--muted);
+}
+
+.selected-weapon {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--panel2);
+  border: 1px solid var(--gold);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 13.5px;
+}
+
+.chip-remove {
+  background: none;
+  border: none;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 13px;
+  padding: 2px 6px;
+}
+
+.chip-remove:hover {
+  color: var(--red);
 }
 
 .spell-list {

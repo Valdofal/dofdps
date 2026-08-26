@@ -11,10 +11,17 @@ export interface SpellSummary {
   range: number;
 }
 
+export interface WeaponSummary {
+  id: number;
+  name: string;
+  level: number;
+  img?: string;
+}
+
 export interface DamageTarget {
   type: "spell" | "weapon";
   spellId?: number;
-  weight: number;
+  weaponId?: number;
 }
 
 export interface Constraints {
@@ -86,6 +93,10 @@ export function getClasses(): Promise<ClassSummary[]> {
 
 export function getSpells(classId: number, level: number): Promise<SpellSummary[]> {
   return fetch(`${API_BASE}/api/classes/${classId}/spells?level=${level}`).then((r) => json(r));
+}
+
+export function searchWeapons(q: string, level: number): Promise<WeaponSummary[]> {
+  return fetch(`${API_BASE}/api/weapons?q=${encodeURIComponent(q)}&level=${level}`).then((r) => json(r));
 }
 
 export function postOptimize(body: OptimizeRequest): Promise<OptimizeResponse> {
