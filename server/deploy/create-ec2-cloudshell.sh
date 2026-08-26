@@ -13,9 +13,11 @@ SG_NAME="dofdps-sg"
 INSTANCE_TYPE="t3.micro"   # éligible free tier ; monte à t3.small si besoin de marge
 
 echo "==> AMI Ubuntu 22.04 LTS (x86_64) la plus récente"
-AMI_ID=$(aws ssm get-parameter \
-  --name /aws/service/canonical/ubuntu/server/22.04/stable/current/amd64/hvm/ebs-gp2/ami-id \
-  --region "$REGION" --query 'Parameter.Value' --output text)
+AMI_ID=$(aws ec2 describe-images \
+  --owners 099720109477 \
+  --filters "Name=name,Values=ubuntu/images/hvm-ssd*/ubuntu-jammy-22.04-amd64-server-*" "Name=state,Values=available" \
+  --region "$REGION" \
+  --query 'sort_by(Images, &CreationDate)[-1].ImageId' --output text)
 echo "AMI: $AMI_ID"
 
 echo "==> Paire de clés SSH"
