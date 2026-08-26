@@ -5,11 +5,17 @@
 Je n'ai pas d'accès à ton compte AWS depuis cet environnement — ces étapes sont à faire depuis
 la console AWS / ton terminal.
 
-1. **Créer l'instance** (console EC2) :
-   - AMI **Ubuntu 22.04 ou 24.04 LTS**, type `t4g.small` (ou `t4g.micro` si éligible free tier).
-   - Security group : ouvrir les ports **22** (SSH, depuis ton IP), **80** (HTTP) et **443** (HTTPS).
-   - Récupère l'IP publique (et un nom de domaine pointant dessus si tu en as un — recommandé
-     pour le HTTPS, sinon Vercel en HTTPS ne pourra pas appeler une API en HTTP nu).
+1. **Créer l'instance** — pas besoin d'installer/configurer AWS CLI en local : ouvre
+   **AWS CloudShell** (icône terminal en haut à droite de la console AWS, déjà authentifié avec
+   ton compte), colle le contenu de [`server/deploy/create-ec2-cloudshell.sh`](./server/deploy/create-ec2-cloudshell.sh)
+   et exécute-le. Il crée une paire de clés SSH, un security group (22/80/443) et une instance
+   `t3.micro` Ubuntu 22.04, puis affiche l'IP publique et la commande SSH.
+   - Pense à télécharger le fichier `dofdps-key.pem` depuis CloudShell (menu *Actions > Download
+     file*) avant de fermer la session — c'est la seule fois où AWS le donne.
+   - Si tu préfères le faire à la main dans la console EC2 plutôt qu'en script : même AMI
+     (Ubuntu 22.04/24.04 LTS), ports 22/80/443 ouverts sur le security group.
+   - Un nom de domaine pointant vers l'IP publique est recommandé pour le HTTPS (sinon Vercel en
+     HTTPS ne pourra pas appeler une API en HTTP nu).
 
 2. **Récupérer le code sur l'instance.** Deux options :
    - Si le push GitHub a été débloqué entre-temps (accès Claude → `Valdofal/dofdps`, voir plus
