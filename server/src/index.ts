@@ -2,7 +2,7 @@ import "./proxy.js";
 import cors from "cors";
 import express from "express";
 import { elementById } from "./constants.js";
-import { damageLinesOf } from "./damage.js";
+import { buildStatsRecap, damageLinesOf } from "./damage.js";
 import { buildDofusBookUrl } from "./dofusbook.js";
 import { getBreeds, getSpellAtLevel, searchWeapons } from "./dofusdb.js";
 import { optimize } from "./optimizer.js";
@@ -99,6 +99,7 @@ app.post("/api/optimize", async (req, res) => {
     res.json({
       slots,
       sheet: result.detail.sheet,
+      statsRecap: buildStatsRecap(result.detail.totals, result.detail.sheet),
       score: result.detail.score,
       dptByTarget: result.detail.dptByTarget,
       activeSets: result.detail.activeSets,

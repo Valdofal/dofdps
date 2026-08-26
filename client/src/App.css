@@ -312,6 +312,58 @@ select {
   font-weight: 600;
 }
 
+.stats-recap {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 18px;
+  background: var(--panel2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 14px;
+  margin-bottom: 10px;
+}
+
+@media (max-width: 520px) {
+  .stats-recap {
+    grid-template-columns: 1fr;
+  }
+}
+
+.stats-col {
+  display: flex;
+  flex-direction: column;
+}
+
+.stat-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 3px 0;
+  font-size: 13px;
+  border-bottom: 1px dashed var(--line);
+}
+
+.stat-row:last-child {
+  border-bottom: none;
+}
+
+.stat-row span {
+  color: var(--muted);
+}
+
+.stat-row b {
+  color: var(--gold2);
+}
+
+.stat-row.muted {
+  opacity: 0.55;
+}
+
+.stat-row.muted span::after {
+  content: " •";
+  color: var(--muted);
+}
+
 .dpt-list {
   display: flex;
   flex-direction: column;

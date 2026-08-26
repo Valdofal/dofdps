@@ -1,6 +1,6 @@
 import { CHAR, ELEMENTS, PRYSMARADITE_TYPE_ID, SUPERTYPE, elementById } from "./constants.js";
 import { aggregateBuild, computeDptForSpell, computeDptForWeapon, computeSheet, damageLinesOf, itemCriterionsSatisfied } from "./damage.js";
-import type { Sheet } from "./damage.js";
+import type { Sheet, StatTotals } from "./damage.js";
 import { getItemById, getItemSet, getItemTypeMap, getItemsUpToLevel, getSpellAtLevel } from "./dofusdb.js";
 import type { DamageTarget, ItemSet, RawItem, SlotKey, SpellLevel } from "./types.js";
 import { ALL_SLOTS, DOFUS_SLOTS } from "./types.js";
@@ -42,6 +42,7 @@ function buildElementWeights(build: Build, targets: ResolvedTarget[]): Record<nu
 export interface ScoreDetail {
   score: number;
   sheet: Sheet;
+  totals: StatTotals;
   dptByTarget: { label: string; elementKey: string; apCost: number; hitDamage: number }[];
   violations: string[];
   activeSets: { id: number; name: string; count: number }[];
@@ -98,7 +99,7 @@ function scoreBuild(
   if (constraints.minCritPct && sheet.critPctItems < constraints.minCritPct)
     penalty += CONSTRAINT_K_CRIT * (constraints.minCritPct - sheet.critPctItems);
 
-  return { score: scoreTotal - penalty, sheet, dptByTarget, violations, activeSets: agg.activeSets };
+  return { score: scoreTotal - penalty, sheet, totals: agg.totals, dptByTarget, violations, activeSets: agg.activeSets };
 }
 
 // ---------------------------------------------------------------------------

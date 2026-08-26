@@ -116,6 +116,57 @@ export function computeSheet(
   };
 }
 
+export interface StatsRecap {
+  PA: number;
+  PM: number;
+  PO: number;
+  critPct: number;
+  force: number;
+  intelligence: number;
+  chance: number;
+  agilite: number;
+  puissance: number;
+  /** Somme des bonus de dégâts fixes : "Dommages" générique + les 5 bonus par élément — affichage
+   * "combiné" façon récap DofusBook, PAS ce qui est réellement appliqué (seul l'élément joué par
+   * chaque sort/arme compte dans le calcul, voir sumDamageLines). */
+  dommagesCombines: number;
+  domCritiques: number;
+  /** Appliqués au calcul (voir sumDamageLines, kind spell/weapon). */
+  pctDoSorts: number;
+  pctDoArmes: number;
+  /** PAS appliqués au calcul : dépendraient de la portée réelle du coup au combat (mêlée = à 1
+   * case), qu'on ne simule pas ici. Affichés à titre informatif seulement. */
+  pctDoMelee: number;
+  pctDoDistance: number;
+}
+
+export function buildStatsRecap(totals: StatTotals, sheet: Sheet): StatsRecap {
+  const statOrRaw = (char: number) => sheet.statByChar[char] ?? totals[char] ?? 0;
+  return {
+    PA: sheet.PA,
+    PM: sheet.PM,
+    PO: totals[CHAR.PORTEE] ?? 0,
+    critPct: sheet.critPctItems,
+    force: statOrRaw(CHAR.FORCE),
+    intelligence: statOrRaw(CHAR.INTELLIGENCE),
+    chance: statOrRaw(CHAR.CHANCE),
+    agilite: statOrRaw(CHAR.AGILITE),
+    puissance: totals[CHAR.PUISSANCE] ?? 0,
+    dommagesCombines:
+      (totals[CHAR.DOMMAGES] ?? 0) +
+      (totals[CHAR.DMG_TERRE] ?? 0) +
+      (totals[CHAR.DMG_FEU] ?? 0) +
+      (totals[CHAR.DMG_EAU] ?? 0) +
+      (totals[CHAR.DMG_AIR] ?? 0) +
+      (totals[CHAR.DMG_NEUTRE] ?? 0),
+    domCritiques: totals[CHAR.DO_CRITIQUES] ?? 0,
+    pctDoSorts: totals[CHAR.DO_SORTS_PCT] ?? 0,
+    pctDoArmes: totals[CHAR.DO_ARMES_PCT] ?? 0,
+    pctDoMelee: totals[CHAR.DO_MELEE_PCT] ?? 0,
+    pctDoDistance: totals[CHAR.DO_DISTANCE_PCT] ?? 0,
+  };
+}
+
 export interface DptResult {
   label: string;
   elementKey: string;
@@ -161,7 +212,8 @@ function sumDamageLines(
   critLines: { avg: number; elementId: number }[],
   totals: StatTotals,
   sheet: Sheet,
-  elementOverride?: number,
+  elementOverride: number | undefined,
+  kind: "spell" | "weapon",
 ): { normalHit: number; critHit: number; primaryElementKey: string } {
   const pui = totals[CHAR.PUISSANCE] ?? 0;
   let normalHit = 0;
@@ -176,6 +228,12 @@ function sumDamageLines(
     critHit += critAvg * mult + flat;
   }
   critHit += totals[CHAR.DO_CRITIQUES] ?? 0;
+  // %Dommages Sorts / %Dommages Armes (caractéristiques distinctes, non ambiguës selon le type de
+  // cible) : multiplicatif sur le total du coup, y compris le bonus de dégâts critiques.
+  const typePct = kind === "spell" ? (totals[CHAR.DO_SORTS_PCT] ?? 0) : (totals[CHAR.DO_ARMES_PCT] ?? 0);
+  const typeMult = 1 + typePct / 100;
+  normalHit *= typeMult;
+  critHit *= typeMult;
   const primaryElementKey = resolveElement(normalLines[0].elementId, elementOverride).key;
   return { normalHit, critHit, primaryElementKey };
 }
@@ -189,7 +247,7 @@ export function computeDptForSpell(
   const normalLines = damageLinesOf(spellLevel.effects);
   if (!normalLines.length) return null;
   const critLines = damageLinesOf(spellLevel.criticalEffects);
-  const { normalHit, critHit, primaryElementKey } = sumDamageLines(normalLines, critLines, totals, sheet, elementOverride);
+  const { normalHit, critHit, primaryElementKey } = sumDamageLines(normalLines, critLines, totals, sheet, elementOverride, "spell");
 
   const c = Math.min(100, spellLevel.criticalHitProbability + sheet.critPctItems) / 100;
   const hitDamage = (1 - c) * normalHit + c * critHit;
@@ -213,7 +271,7 @@ export function computeDptForWeapon(
 ): DptResult | null {
   const lines = damageLinesOf(weapon.effects);
   if (!lines.length || !weapon.apCost) return null;
-  const { normalHit, critHit: critHitBase, primaryElementKey } = sumDamageLines(lines, [], totals, sheet, elementOverride);
+  const { normalHit, critHit: critHitBase, primaryElementKey } = sumDamageLines(lines, [], totals, sheet, elementOverride, "weapon");
   const critHit = critHitBase + (weapon.criticalHitBonus ?? 0);
 
   const c = Math.min(100, (weapon.criticalHitProbability ?? 0) + sheet.critPctItems) / 100;

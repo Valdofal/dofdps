@@ -66,9 +66,28 @@ export interface DptEntry {
   hitDamage: number;
 }
 
+export interface StatsRecap {
+  PA: number;
+  PM: number;
+  PO: number;
+  critPct: number;
+  force: number;
+  intelligence: number;
+  chance: number;
+  agilite: number;
+  puissance: number;
+  dommagesCombines: number;
+  domCritiques: number;
+  pctDoSorts: number;
+  pctDoArmes: number;
+  pctDoMelee: number;
+  pctDoDistance: number;
+}
+
 export interface OptimizeResponse {
   slots: Record<string, ItemSlot | null>;
   sheet: Sheet;
+  statsRecap: StatsRecap;
   score: number;
   dptByTarget: DptEntry[];
   activeSets: { id: number; name: string; count: number }[];

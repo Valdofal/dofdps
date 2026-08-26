@@ -41,6 +41,12 @@ export const CHAR = {
   DMG_EAU: 90,
   DMG_AIR: 91,
   DMG_NEUTRE: 92,
+  // Bonus de dégâts en % par catégorie (vérifiés via /characteristics) : distincts des bonus fixes
+  // ci-dessus, multiplicatifs sur le total, pas encore appliqués partout (voir damage.ts).
+  DO_DISTANCE_PCT: 120,
+  DO_ARMES_PCT: 122,
+  DO_SORTS_PCT: 123,
+  DO_MELEE_PCT: 125,
 } as const;
 
 export type ElementId = 0 | 1 | 2 | 3 | 4;

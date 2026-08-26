@@ -176,7 +176,7 @@ export default function App() {
   const statLine = useMemo(() => {
     if (!result) return null;
     const s = result.sheet;
-    return `PA ${s.PA} · PM ${s.PM} · %Crit (objets) ${s.critPctItems.toFixed(0)}% · Vitalité ${Math.round(s.vitalite)} · PV ${Math.round(s.pv)}`;
+    return `Vitalité ${Math.round(s.vitalite)} · PV ${Math.round(s.pv)}`;
   }, [result]);
 
   return (
@@ -374,6 +374,72 @@ export default function App() {
                 </div>
               )}
 
+              <div className="stats-recap">
+                <div className="stats-col">
+                  <div className="stat-row">
+                    <span>PA</span>
+                    <b>{result.statsRecap.PA}</b>
+                  </div>
+                  <div className="stat-row">
+                    <span>PM</span>
+                    <b>{result.statsRecap.PM}</b>
+                  </div>
+                  <div className="stat-row">
+                    <span>PO</span>
+                    <b>{result.statsRecap.PO}</b>
+                  </div>
+                  <div className="stat-row">
+                    <span>Critique</span>
+                    <b>{result.statsRecap.critPct.toFixed(0)}%</b>
+                  </div>
+                  <div className="stat-row">
+                    <span>Force</span>
+                    <b>{Math.round(result.statsRecap.force)}</b>
+                  </div>
+                  <div className="stat-row">
+                    <span>Intelligence</span>
+                    <b>{Math.round(result.statsRecap.intelligence)}</b>
+                  </div>
+                  <div className="stat-row">
+                    <span>Chance</span>
+                    <b>{Math.round(result.statsRecap.chance)}</b>
+                  </div>
+                  <div className="stat-row">
+                    <span>Agilité</span>
+                    <b>{Math.round(result.statsRecap.agilite)}</b>
+                  </div>
+                  <div className="stat-row">
+                    <span>Puissance</span>
+                    <b>{Math.round(result.statsRecap.puissance)}</b>
+                  </div>
+                </div>
+                <div className="stats-col">
+                  <div className="stat-row">
+                    <span>Dommages (combinés)</span>
+                    <b>{Math.round(result.statsRecap.dommagesCombines)}</b>
+                  </div>
+                  <div className="stat-row">
+                    <span>Dommages critiques</span>
+                    <b>{Math.round(result.statsRecap.domCritiques)}</b>
+                  </div>
+                  <div className="stat-row">
+                    <span>% Dommages Sorts</span>
+                    <b>{result.statsRecap.pctDoSorts}%</b>
+                  </div>
+                  <div className="stat-row">
+                    <span>% Dommages Armes</span>
+                    <b>{result.statsRecap.pctDoArmes}%</b>
+                  </div>
+                  <div className="stat-row muted" title="Dépend de la portée réelle du coup au combat (mêlée = à 1 case) : non simulé, affiché à titre informatif seulement.">
+                    <span>% Dommages Mêlée</span>
+                    <b>{result.statsRecap.pctDoMelee}%</b>
+                  </div>
+                  <div className="stat-row muted" title="Dépend de la portée réelle du coup au combat : non simulé, affiché à titre informatif seulement.">
+                    <span>% Dommages Distance</span>
+                    <b>{result.statsRecap.pctDoDistance}%</b>
+                  </div>
+                </div>
+              </div>
               <p className="sheet-line">{statLine}</p>
 
               <div className="dpt-list">
