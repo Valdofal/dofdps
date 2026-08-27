@@ -179,7 +179,13 @@ function dedupeItems(items: RawItem[]): RawItem[] {
       .sort((a, b) => a.characteristic - b.characteristic || a.effectId - b.effectId || a.elementId - b.elementId)
       .map((e) => `${e.characteristic}:${e.effectId}:${e.elementId}:${e.from}:${e.to}`)
       .join(",");
-    const sig = `${item.itemSetId}|${item.apCost}|${item.range}|${item.twoHanded}|${effectsSig}`;
+    // typeId : sans lui, deux objets d'EMPLACEMENTS différents (ex : une ceinture et une cape
+    // d'une même panoplie 2/2) aux effets identiques fusionnaient en un seul représentant, faisant
+    // disparaître l'un des deux emplacements du pool et rendant le bonus de panoplie inatteignable.
+    // criticalHitBonus/criticalHitProbability : deux armes différentes (noms distincts) peuvent
+    // partager tout le reste mais différer sur ces stats, qui influent directement sur les dégâts
+    // (computeDptForWeapon) — sans elles, la moins bonne des deux pouvait être gardée arbitrairement.
+    const sig = `${item.typeId}|${item.itemSetId}|${item.apCost}|${item.range}|${item.twoHanded}|${item.criticalHitBonus}|${item.criticalHitProbability}|${effectsSig}`;
     const existing = bySignature.get(sig);
     if (!existing || item.level < existing.level) bySignature.set(sig, item);
   }
@@ -391,8 +397,12 @@ export async function optimize(
   const lockedWeapon = lockedWeaponId ? await getItemById(lockedWeaponId, level) : null;
   if (lockedWeaponId && !lockedWeapon) throw new Error("Arme introuvable pour ce niveau");
 
-  // premières pondérations d'éléments à partir des seuls sorts (l'arme n'est pas encore choisie)
-  const initialWeights = buildElementWeights({}, resolvedTargets);
+  // Pondérations initiales : sorts + l'arme si elle est déjà verrouillée. Sans lui passer l'arme
+  // ici, une cible "weapon" seule (sans sort) sur une arme Feu/Eau/Air retombait sur le défaut
+  // Force (buildElementWeights) pour construire TOUS les pools hors arme — biaisant leur classement
+  // par prescore vers la mauvaise caractéristique dès le départ (greedy/2-opt en pâtissent, la
+  // recherche locale s'en remet en général car elle réévalue le vrai score sur tout le pool).
+  const initialWeights = buildElementWeights(lockedWeapon ? { arme: lockedWeapon } : {}, resolvedTargets);
   const pools = await buildPools(level, initialWeights);
   if (lockedWeapon) pools.arme = [lockedWeapon];
   const itemSets = await preloadItemSets(pools);
