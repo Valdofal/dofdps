@@ -370,7 +370,7 @@ export default function App() {
             <>
               {result.violations.length > 0 && (
                 <div className="warning-banner">
-                  ⚠ Conditions de port possiblement non satisfaites : {result.violations.join(", ")}
+                  ⚠ Le stuff proposé ne respecte pas tout : {result.violations.join(", ")}
                 </div>
               )}
 

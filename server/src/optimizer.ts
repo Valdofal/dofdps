@@ -48,6 +48,90 @@ export interface ScoreDetail {
   activeSets: { id: number; name: string; count: number }[];
 }
 
+const SPLIT_CHUNKS = 20;
+
+/** Quand plusieurs éléments sont en jeu à la fois (un sort/une arme avec des lignes de dégâts dans
+ * des familles de stat différentes, ou plusieurs cibles visant des éléments différents), partager
+ * les points de caractéristique entre eux au prorata du nombre de cibles par élément
+ * (`buildElementWeights`) ignore la vraie valeur marginale de chaque stat pour les cibles
+ * réellement en jeu. On affine par ascension de coordonnées sur des crans de `rawPoints`, en
+ * jugeant chaque répartition candidate sur les VRAIS dégâts totaux (mêmes computeDpt* que le score
+ * final) — jamais pire que le partage proportionnel de départ, souvent meilleur. Aucun coût quand
+ * un seul élément est visé (cas très majoritaire) : retour immédiat sans recherche. */
+function bestSplitScore(
+  totals: StatTotals,
+  level: number,
+  elementWeights: Record<number, number>,
+  targets: ResolvedTarget[],
+  build: Build,
+): { sheet: Sheet; dptByTarget: ScoreDetail["dptByTarget"]; scoreTotal: number } {
+  const evalAt = (weights: Record<number, number>) => {
+    const sheet = computeSheet(totals, level, weights);
+    const dptByTarget: ScoreDetail["dptByTarget"] = [];
+    let scoreTotal = 0;
+    for (const t of targets) {
+      const res =
+        t.type === "spell" && t.spellLevel
+          ? computeDptForSpell(t.spellLevel, totals, sheet, elementOverrideId(t))
+          : t.type === "weapon" && build.arme
+            ? computeDptForWeapon(build.arme, totals, sheet, elementOverrideId(t))
+            : null;
+      if (res) {
+        dptByTarget.push({ label: res.label, elementKey: res.elementKey, apCost: res.apCost, hitDamage: res.hitDamage });
+        scoreTotal += res.hitDamage;
+      }
+    }
+    return { sheet, dptByTarget, scoreTotal };
+  };
+
+  const keys = Object.keys(elementWeights).map(Number);
+  if (keys.length <= 1) return evalAt(elementWeights);
+
+  // point de départ : le partage proportionnel habituel, converti en crans de rawPoints
+  const weightSum = keys.reduce((s, k) => s + elementWeights[k], 0) || 1;
+  const chunks = keys.map((k) => Math.round((elementWeights[k] / weightSum) * SPLIT_CHUNKS));
+  let rounding = SPLIT_CHUNKS - chunks.reduce((a, b) => a + b, 0);
+  for (let i = 0; rounding !== 0 && i < keys.length; i++) {
+    if (rounding > 0) {
+      chunks[i]++;
+      rounding--;
+    } else if (chunks[i] > 0) {
+      chunks[i]--;
+      rounding++;
+    }
+  }
+  const toWeights = (c: number[]): Record<number, number> => {
+    const w: Record<number, number> = {};
+    keys.forEach((k, i) => (w[k] = c[i]));
+    return w;
+  };
+
+  let bestChunks = chunks;
+  let best = evalAt(toWeights(chunks));
+  let improved = true;
+  let guard = 0;
+  while (improved && guard < SPLIT_CHUNKS * keys.length) {
+    improved = false;
+    guard++;
+    for (let from = 0; from < keys.length; from++) {
+      if (bestChunks[from] <= 0) continue;
+      for (let to = 0; to < keys.length; to++) {
+        if (to === from) continue;
+        const trial = [...bestChunks];
+        trial[from]--;
+        trial[to]++;
+        const res = evalAt(toWeights(trial));
+        if (res.scoreTotal > best.scoreTotal) {
+          best = res;
+          bestChunks = trial;
+          improved = true;
+        }
+      }
+    }
+  }
+  return best;
+}
+
 function scoreBuild(
   build: Build,
   itemSets: Map<number, ItemSet>,
@@ -57,7 +141,7 @@ function scoreBuild(
 ): ScoreDetail {
   const agg = aggregateBuild(build, itemSets);
   const elementWeights = buildElementWeights(build, targets);
-  const sheet = computeSheet(agg.totals, level, elementWeights);
+  const { sheet, dptByTarget, scoreTotal } = bestSplitScore(agg.totals, level, elementWeights, targets, build);
 
   const violations: string[] = [];
   for (const item of agg.itemsUsed) {
@@ -73,31 +157,21 @@ function scoreBuild(
   const prysmaraditeCount = agg.itemsUsed.filter((it) => it.typeId === PRYSMARADITE_TYPE_ID).length;
   if (prysmaraditeCount > 1) violations.push("plusieurs Prysmaradites");
 
-  const dptByTarget: ScoreDetail["dptByTarget"] = [];
-  let scoreTotal = 0;
-  for (const t of targets) {
-    const res =
-      t.type === "spell" && t.spellLevel
-        ? computeDptForSpell(t.spellLevel, agg.totals, sheet, elementOverrideId(t))
-        : t.type === "weapon" && build.arme
-          ? computeDptForWeapon(build.arme, agg.totals, sheet, elementOverrideId(t))
-          : null;
-    if (res) {
-      dptByTarget.push({
-        label: res.label,
-        elementKey: res.elementKey,
-        apCost: res.apCost,
-        hitDamage: res.hitDamage,
-      });
-      scoreTotal += res.hitDamage;
-    }
-  }
-
+  // Calculé ici, AVANT les messages de contrainte ci-dessous : ceux-ci ont déjà leur propre
+  // pénalité dédiée (CONSTRAINT_K_*) et ne doivent pas être recomptés dans ce total.
   let penalty = violations.length * VIOLATION_PENALTY;
-  if (constraints.minPA && sheet.PA < constraints.minPA) penalty += CONSTRAINT_K_PA * (constraints.minPA - sheet.PA);
-  if (constraints.minPM && sheet.PM < constraints.minPM) penalty += CONSTRAINT_K_PM * (constraints.minPM - sheet.PM);
-  if (constraints.minCritPct && sheet.critPctItems < constraints.minCritPct)
+  if (constraints.minPA && sheet.PA < constraints.minPA) {
+    violations.push(`PA insuffisant (${sheet.PA} < ${constraints.minPA} demandé)`);
+    penalty += CONSTRAINT_K_PA * (constraints.minPA - sheet.PA);
+  }
+  if (constraints.minPM && sheet.PM < constraints.minPM) {
+    violations.push(`PM insuffisant (${sheet.PM} < ${constraints.minPM} demandé)`);
+    penalty += CONSTRAINT_K_PM * (constraints.minPM - sheet.PM);
+  }
+  if (constraints.minCritPct && sheet.critPctItems < constraints.minCritPct) {
+    violations.push(`%Crit insuffisant (${sheet.critPctItems} < ${constraints.minCritPct} demandé)`);
     penalty += CONSTRAINT_K_CRIT * (constraints.minCritPct - sheet.critPctItems);
+  }
 
   return { score: scoreTotal - penalty, sheet, totals: agg.totals, dptByTarget, violations, activeSets: agg.activeSets };
 }
@@ -143,7 +217,12 @@ function prescore(item: RawItem, elementWeights: Record<number, number>): number
 const POOL_SIZE = 500;
 
 function topN(items: RawItem[], elementWeights: Record<number, number>, n: number): RawItem[] {
-  return [...items].sort((a, b) => prescore(b, elementWeights) - prescore(a, elementWeights)).slice(0, n);
+  // Score calculé une fois par objet (pas dans le comparateur, qui serait rappelé O(n log n) fois).
+  return items
+    .map((it) => ({ it, score: prescore(it, elementWeights) }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, n)
+    .map(({ it }) => it);
 }
 
 /** `topN`, puis réintègre tous les autres membres d'une panoplie dès que l'un d'eux est dans le
@@ -328,6 +407,49 @@ function jitteredSeeds(pools: Pools, elementWeights: Record<number, number>, rng
   return seeds;
 }
 
+const SET_SEED_LIMIT = 24;
+
+/** Graines "panoplie forcée" : pour les panoplies les plus prometteuses (approximées par la somme
+ * des prescore de leurs pièces disponibles), on construit un seed glouton en boostant fortement le
+ * score de leurs pièces — la recherche locale décide ensuite, sur le VRAI score, de les garder ou
+ * non. Sans ça, un bonus de panoplie qui n'apparaît qu'après avoir changé 3 emplacements ou plus
+ * simultanément n'est atteignable ni par la recherche locale (un seul emplacement à la fois,
+ * n'accepte que les améliorations strictes — donc jamais la première pièce isolée d'une panoplie
+ * faible seule) ni par le 2-opt (2 emplacements seulement, et restreint au top-12 par prescore de
+ * chaque emplacement — qui exclut justement les pièces sous-évaluées seules). Boost = un score
+ * arbitrairement énorme plutôt qu'un forçage direct : `seedAssign` gère alors tout seul, via
+ * `candidatesForSlot`, la répartition sur les emplacements multiples (anneaux, dofus) et le
+ * respect des règles structurelles (Prysmaradite unique, bouclier vs arme à deux mains, etc). */
+function buildSetSeeds(
+  pools: Pools,
+  itemSets: Map<number, ItemSet>,
+  elementWeights: Record<number, number>,
+  lockedWeaponId: number | undefined,
+): Build[] {
+  const allItemsById = new Map<number, RawItem>();
+  for (const list of Object.values(pools)) for (const it of list) allItemsById.set(it.id, it);
+
+  const candidates: { items: RawItem[]; score: number }[] = [];
+  for (const set of itemSets.values()) {
+    const hasRealBonus = Object.entries(set.bonusesByCount).some(([n, effects]) => Number(n) >= 2 && effects.length > 0);
+    if (!hasRealBonus) continue;
+    const members = set.itemIds
+      .map((id) => allItemsById.get(id))
+      .filter((it): it is RawItem => !!it && it.id !== lockedWeaponId);
+    if (members.length < 2) continue;
+    const score = members.reduce((s, it) => s + prescore(it, elementWeights), 0);
+    candidates.push({ items: members, score });
+  }
+  candidates.sort((a, b) => b.score - a.score);
+
+  const FORCE_BONUS = 1e12;
+  return candidates.slice(0, SET_SEED_LIMIT).map(({ items }) => {
+    const forcedIds = new Set(items.map((it) => it.id));
+    const score = (item: RawItem) => prescore(item, elementWeights) + (forcedIds.has(item.id) ? FORCE_BONUS : 0);
+    return seedAssign(pools, elementWeights, score);
+  });
+}
+
 function localSearch(
   build: Build,
   pools: Pools,
@@ -408,10 +530,15 @@ export async function optimize(
   const itemSets = await preloadItemSets(pools);
 
   // multi-départs : greedy + (si l'arme n'est pas verrouillée) jusqu'à 5 meilleures armes forcées
-  // + redémarrages bruités (RESTART_SEEDS), pour couvrir bien plus de combinaisons que le seul
-  // point de départ glouton — déterministe : mêmes réglages ⇒ même seed RNG ⇒ même résultat.
+  // + redémarrages bruités (RESTART_SEEDS) + panoplies forcées (SET_SEED_LIMIT, voir buildSetSeeds),
+  // pour couvrir bien plus de combinaisons que le seul point de départ glouton — déterministe :
+  // mêmes réglages ⇒ même seed RNG ⇒ même résultat.
   const rng = makeRng(JSON.stringify({ classId, level, targets, constraints }));
-  const seeds: Build[] = [seedAssign(pools, initialWeights), ...jitteredSeeds(pools, initialWeights, rng, RESTART_SEEDS)];
+  const seeds: Build[] = [
+    seedAssign(pools, initialWeights),
+    ...jitteredSeeds(pools, initialWeights, rng, RESTART_SEEDS),
+    ...buildSetSeeds(pools, itemSets, initialWeights, lockedWeapon?.id),
+  ];
   if (!lockedWeapon) {
     const topWeapons = topN(pools.arme, initialWeights, 5);
     for (const w of topWeapons) {
